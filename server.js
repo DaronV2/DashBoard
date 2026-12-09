@@ -4,7 +4,12 @@ const dns = require("node:dns").promises;
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
-const { randomUUID } = require("node:crypto");
+const {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} = require("node:crypto");
 
 function loadEnvironmentFile() {
   const filePath = path.join(__dirname, ".env");
@@ -44,6 +49,24 @@ const MAX_REDIRECTS = 4;
 const VERCEL_TOKEN = process.env.VERCEL_TOKEN || "";
 const VERCEL_TEAM_ID = process.env.VERCEL_TEAM_ID || "";
 const PDF_STUDIO_ORIGIN = process.env.PDF_STUDIO_ORIGIN || "http://127.0.0.1:3001";
+const GOOGLE_AUTH_KEYS = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_ALLOWED_EMAILS"];
+const GOOGLE_AUTH_ENABLED = process.env.NODE_ENV === "production" ||
+  GOOGLE_AUTH_KEYS.some((key) => Boolean(process.env[key]));
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || "";
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || "";
+const GOOGLE_ALLOWED_EMAILS = new Set(
+  (process.env.GOOGLE_ALLOWED_EMAILS || "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean),
+);
+const GOOGLE_AUTH_CONFIGURED = Boolean(
+  GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && GOOGLE_REDIRECT_URI && GOOGLE_ALLOWED_EMAILS.size,
+);
+const SESSION_COOKIE = "__Host-orbit_session";
+const OAUTH_STATE_COOKIE = "orbit_oauth_state";
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const OAUTH_TTL_MS = 10 * 60 * 1000;
+const sessions = new Map();
+const oauthRequests = new Map();
 
 function readApps() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -71,6 +94,210 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
+function getCookies(request) {
+  const cookies = new Map();
+  for (const part of (request.headers.cookie || "").split(";")) {
+    const separator = part.indexOf("=");
+    if (separator > 0) cookies.set(part.slice(0, separator).trim(), part.slice(separator + 1).trim());
+  }
+  return cookies;
+}
+
+function appendCookie(response, cookie) {
+  const current = response.getHeader("Set-Cookie");
+  response.setHeader("Set-Cookie", current ? [...[].concat(current), cookie] : cookie);
+}
+
+function clearCookie(response, name, path = "/") {
+  appendCookie(response, `${name}=; Path=${path}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+}
+
+function redirect(response, location) {
+  response.writeHead(303, { Location: location, "Cache-Control": "no-store" });
+  response.end();
+}
+
+function sessionFor(request) {
+  const token = getCookies(request).get(SESSION_COOKIE);
+  if (!token) return null;
+  const tokenHash = createHash("sha256").update(token).digest("base64url");
+  const session = sessions.get(tokenHash);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(tokenHash);
+    return null;
+  }
+  return { tokenHash, ...session };
+}
+
+function pruneAuthState() {
+  const now = Date.now();
+  for (const [state, request] of oauthRequests) {
+    if (request.expiresAt <= now) oauthRequests.delete(state);
+  }
+  for (const [tokenHash, session] of sessions) {
+    if (session.expiresAt <= now) sessions.delete(tokenHash);
+  }
+}
+
+function validOAuthConfiguration() {
+  if (!GOOGLE_AUTH_CONFIGURED) return false;
+  try {
+    const redirectUrl = new URL(GOOGLE_REDIRECT_URI);
+    return redirectUrl.pathname === "/auth/callback" && !redirectUrl.search && !redirectUrl.hash &&
+      !redirectUrl.username && !redirectUrl.password &&
+      (redirectUrl.protocol === "https:" ||
+        (process.env.NODE_ENV !== "production" && redirectUrl.hostname === "localhost"));
+  } catch {
+    return false;
+  }
+}
+
+async function beginGoogleLogin(response) {
+  if (!validOAuthConfiguration()) {
+    response.writeHead(503, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("Connexion Google non configurée. Consulte la documentation de déploiement.");
+    return;
+  }
+
+  pruneAuthState();
+  if (oauthRequests.size >= 1000) {
+    response.writeHead(503, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("Trop de tentatives de connexion. Réessaie dans quelques minutes.");
+    return;
+  }
+
+  const state = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  oauthRequests.set(state, { verifier, expiresAt: Date.now() + OAUTH_TTL_MS });
+  appendCookie(response, `${OAUTH_STATE_COOKIE}=${state}; Path=/auth/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=600`);
+
+  const authorizationUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authorizationUrl.search = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: GOOGLE_REDIRECT_URI,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  }).toString();
+  redirect(response, authorizationUrl.toString());
+}
+
+async function completeGoogleLogin(request, response, url) {
+  const state = url.searchParams.get("state") || "";
+  const cookieState = getCookies(request).get(OAUTH_STATE_COOKIE) || "";
+  const pending = oauthRequests.get(state);
+  clearCookie(response, OAUTH_STATE_COOKIE, "/auth/callback");
+  if (!state || !cookieState || state.length !== cookieState.length ||
+      !timingSafeEqual(Buffer.from(state), Buffer.from(cookieState)) || !pending ||
+      pending.expiresAt <= Date.now()) {
+    oauthRequests.delete(state);
+    response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("Connexion expirée ou invalide. Recommence la connexion.");
+    return;
+  }
+  oauthRequests.delete(state);
+
+  if (url.searchParams.has("error")) return redirect(response, "/login?error=cancelled");
+  const code = url.searchParams.get("code");
+  if (!code || code.length > 4096) {
+    response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("Google n’a pas retourné de code de connexion valide.");
+    return;
+  }
+
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: GOOGLE_CLIENT_ID,
+      client_secret: GOOGLE_CLIENT_SECRET,
+      redirect_uri: GOOGLE_REDIRECT_URI,
+      grant_type: "authorization_code",
+      code_verifier: pending.verifier,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const tokenPayload = await tokenResponse.json();
+  if (!tokenResponse.ok || typeof tokenPayload.access_token !== "string" ||
+      typeof tokenPayload.token_type !== "string" || tokenPayload.token_type.toLowerCase() !== "bearer") {
+    console.error("Échec de l’échange du code OAuth Google :", tokenPayload.error || tokenResponse.status);
+    response.writeHead(502, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("La connexion Google a échoué. Réessaie plus tard.");
+    return;
+  }
+
+  const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${tokenPayload.access_token}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  const profile = await profileResponse.json();
+  if (!profileResponse.ok || typeof profile.email !== "string" ||
+      profile.email_verified !== true || typeof profile.sub !== "string") {
+    response.writeHead(502, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("Google n’a pas pu vérifier l’adresse du compte. Réessaie plus tard.");
+    return;
+  }
+
+  const email = profile.email.trim().toLowerCase();
+  if (!GOOGLE_ALLOWED_EMAILS.has(email)) {
+    console.warn("Connexion Google refusée pour un compte non autorisé.");
+    return redirect(response, "/login?error=not_allowed");
+  }
+
+  pruneAuthState();
+  if (sessions.size >= 1000) {
+    response.writeHead(503, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    response.end("Trop de sessions actives. Réessaie dans quelques minutes.");
+    return;
+  }
+  const sessionToken = randomBytes(32).toString("base64url");
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  sessions.set(createHash("sha256").update(sessionToken).digest("base64url"), {
+    user: {
+      email,
+      name: typeof profile.name === "string" ? profile.name.slice(0, 100) : email,
+      sub: profile.sub,
+    },
+    expiresAt,
+  });
+  appendCookie(response, `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_MS / 1000}`);
+  redirect(response, "/");
+}
+
+function handleAuthRoute(request, response, url) {
+  if (request.method === "GET" && url.pathname === "/auth/status") {
+    const session = sessionFor(request);
+    return sendJson(response, 200, {
+      enabled: GOOGLE_AUTH_ENABLED,
+      configured: !GOOGLE_AUTH_ENABLED || validOAuthConfiguration(),
+      user: session?.user || null,
+    });
+  }
+
+  if (request.method === "GET" && url.pathname === "/auth/login") {
+    if (!GOOGLE_AUTH_ENABLED) return redirect(response, "/");
+    return beginGoogleLogin(response);
+  }
+
+  if (request.method === "GET" && url.pathname === "/auth/callback") {
+    if (!GOOGLE_AUTH_ENABLED || !validOAuthConfiguration()) return redirect(response, "/login?error=not_configured");
+    return completeGoogleLogin(request, response, url);
+  }
+
+  if (request.method === "GET" && url.pathname === "/auth/logout") {
+    const session = sessionFor(request);
+    if (session) sessions.delete(session.tokenHash);
+    clearCookie(response, SESSION_COOKIE);
+    return redirect(response, GOOGLE_AUTH_ENABLED ? "/login" : "/");
+  }
+  return sendJson(response, 404, { error: "Route d'authentification introuvable." });
+}
+
 function proxyPdfStudio(request, response, url) {
   const origin = new URL(PDF_STUDIO_ORIGIN);
   const upstreamUrl = new URL(`${url.pathname}${url.search}`, origin);
@@ -84,7 +311,10 @@ function proxyPdfStudio(request, response, url) {
       "x-forwarded-proto": "http",
     },
   }, (upstreamResponse) => {
-    response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+    response.writeHead(upstreamResponse.statusCode || 502, {
+      ...upstreamResponse.headers,
+      ...(GOOGLE_AUTH_ENABLED ? { "Cache-Control": "no-store" } : {}),
+    });
     upstreamResponse.pipe(response);
   });
 
@@ -479,13 +709,17 @@ function serveStatic(response, pathname) {
     }
     response.writeHead(200, {
       "Content-Type": extensions[extension],
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": GOOGLE_AUTH_ENABLED ? "no-store" : "public, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
     });
     return fs.createReadStream(filePath).pipe(response);
   }
 
   const files = {
+    "/login": ["login.html", "text/html; charset=utf-8"],
+    "/login.html": ["login.html", "text/html; charset=utf-8"],
+    "/login.css": ["login.css", "text/css; charset=utf-8"],
+    "/login.js": ["login.js", "text/javascript; charset=utf-8"],
     "/": ["index.html", "text/html; charset=utf-8"],
     "/index.html": ["index.html", "text/html; charset=utf-8"],
     "/styles.css": ["styles.css", "text/css; charset=utf-8"],
@@ -503,7 +737,9 @@ function serveStatic(response, pathname) {
   }
   response.writeHead(200, {
     "Content-Type": file[1],
-    "Cache-Control": pathname.startsWith("/icons/") ? "public, max-age=31536000, immutable" : "no-cache",
+    "Cache-Control": GOOGLE_AUTH_ENABLED
+      ? "no-store"
+      : pathname.startsWith("/icons/") ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
@@ -515,7 +751,36 @@ function serveStatic(response, pathname) {
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
-    if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
+    if (url.pathname === "/auth/status" || url.pathname.startsWith("/auth/")) {
+      await handleAuthRoute(request, response, url);
+    } else if (GOOGLE_AUTH_ENABLED && url.pathname === "/login" && sessionFor(request)) {
+      redirect(response, "/");
+    } else if (GOOGLE_AUTH_ENABLED && !sessionFor(request)) {
+      if (url.pathname.startsWith("/api/") || url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
+        return sendJson(response, 401, { error: "Connexion requise." });
+      }
+      if (url.pathname === "/login" || url.pathname === "/login.css" || url.pathname === "/login.js") {
+        return serveStatic(response, url.pathname);
+      }
+      return redirect(response, "/login");
+    } else if (GOOGLE_AUTH_ENABLED && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+      let expectedOrigin;
+      try {
+        expectedOrigin = new URL(GOOGLE_REDIRECT_URI).origin;
+      } catch {
+        return sendJson(response, 503, { error: "Authentification non configurée." });
+      }
+      if (request.headers.origin !== expectedOrigin) {
+        return sendJson(response, 403, { error: "Origine de requête refusée." });
+      }
+      if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
+        proxyPdfStudio(request, response, url);
+      } else if (url.pathname.startsWith("/api/")) {
+        await handleApi(request, response, url);
+      } else {
+        serveStatic(response, url.pathname);
+      }
+    } else if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
       proxyPdfStudio(request, response, url);
     } else if (url.pathname.startsWith("/api/")) {
       await handleApi(request, response, url);

@@ -185,6 +185,20 @@ async function loadApps() {
   setApps(result.apps);
 }
 
+async function loadAuthStatus() {
+  const response = await fetch("/auth/status", { cache: "no-store" });
+  if (!response.ok) throw new Error("Impossible de vérifier la session.");
+  const status = await response.json();
+  if (!status.user) return;
+
+  const initial = status.user.name.trim().slice(0, 1).toLocaleUpperCase("fr") || "G";
+  document.querySelector("#profile-name").textContent = status.user.name;
+  document.querySelector("#profile-email").textContent = status.user.email;
+  document.querySelector(".profile-avatar").textContent = initial;
+  document.querySelector(".topbar-avatar").textContent = initial;
+  document.querySelector(".logout-link").hidden = false;
+}
+
 async function checkApps(showMessage = false) {
   if (refreshButton.classList.contains("is-loading")) return;
   refreshButton.classList.add("is-loading");
@@ -300,7 +314,8 @@ document.addEventListener("click", (event) => {
   }
 });
 
-loadApps()
+loadAuthStatus()
+  .then(() => loadApps())
   .then(() => checkApps())
   .catch((error) => showToast(`Impossible de charger les applications : ${error.message}`));
 

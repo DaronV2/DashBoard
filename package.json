@@ -5,6 +5,7 @@
   "description": "Dashboard personnel de disponibilité pour applications web",
   "scripts": {
     "start": "node start.js",
-    "pdf": "node pdf-studio/start.js"
+    "pdf": "node pdf-studio/start.js",
+    "test": "node --test"
   }
 }

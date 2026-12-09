@@ -50,6 +50,39 @@ Si le projet est dans une équipe Vercel et que le jeton ne sélectionne pas dé
 
 Le serveur écoute uniquement sur l'interface locale par défaut. Pour changer le port, définis la variable d'environnement `PORT`.
 
+### Protéger l'accès avec Google
+
+En production, Orbit refuse l'accès au tableau de bord, aux API et au proxy PDF Studio tant que la session Google n'est pas valide. Seules les adresses exactes de `GOOGLE_ALLOWED_EMAILS` peuvent se connecter. Les sessions durent huit heures; elles sont invalidées au redémarrage du service. En local, l'authentification est désactivée tant que les variables Google ne sont pas définies.
+
+Dans Google Cloud Console, crée un client OAuth de type **Application Web**, configure l'écran de consentement et ajoute :
+
+- Origine JavaScript autorisée : `https://orbit.louisnie.dev`
+- URI de redirection autorisée : `https://orbit.louisnie.dev/auth/callback`
+
+Si l'application OAuth est encore en mode test, ajoute aussi chaque compte autorisé à la liste des utilisateurs de test Google. Sur le VPS, prépare puis édite le fichier protégé `/etc/orbit/orbit.env` sans effacer les éventuels paramètres Vercel déjà présents :
+
+```env
+GOOGLE_CLIENT_ID=identifiant-client-google
+GOOGLE_CLIENT_SECRET=secret-client-google
+GOOGLE_REDIRECT_URI=https://orbit.louisnie.dev/auth/callback
+GOOGLE_ALLOWED_EMAILS=mon-compte@gmail.com,autre-compte@example.com
+```
+
+Crée le dossier et le fichier si nécessaire, puis édite-le :
+
+```bash
+sudo install -d -o root -g root -m 700 /etc/orbit
+sudo touch /etc/orbit/orbit.env
+sudo chown root:root /etc/orbit/orbit.env
+sudo chmod 600 /etc/orbit/orbit.env
+sudoedit /etc/orbit/orbit.env
+sudo systemctl restart orbit.service
+```
+
+Mets uniquement les comptes voulus dans `GOOGLE_ALLOWED_EMAILS`, séparés par des virgules. Le serveur vérifie l'adresse confirmée par Google et compare les adresses sans tenir compte des majuscules.
+
+Les connexions utilisent OAuth avec `state`, PKCE et des cookies `Secure`, `HttpOnly` et `SameSite=Lax`. Les cookies nécessitent HTTPS. Ne configure jamais une URL de redirection HTTP en production et ne place pas le secret client dans Git ou dans le navigateur.
+
 ## PDF Studio local
 
 Orbit inclut un accès à PDF Studio, un atelier PDF privé basé sur Next.js 15, FastAPI, Python 3.12, pikepdf, LibreOffice headless et PostgreSQL. Il conserve les originaux, écrit chaque transformation dans une nouvelle version et n’envoie pas les fichiers à un fournisseur.
@@ -58,7 +91,7 @@ Le premier démarrage génère `pdf-studio/.env` avec un secret PostgreSQL aléa
 
 ## Déployer sur un VPS Linux
 
-Tout le déploiement est regroupé dans `deploy/deploy.sh`. Orbit et PDF Studio tournent dans `orbit.service`; Orbit écoute uniquement sur `127.0.0.1:3000` et PDF Studio reste relayé sur le port local `3001`. Le script n’installe ni VPN ni proxy HTTPS et n’ouvre aucun port public. Orbit n’a pas d’authentification intégrée : pour un accès distant, configure séparément un reverse proxy HTTPS avec authentification.
+Tout le déploiement est regroupé dans `deploy/deploy.sh`. Orbit et PDF Studio tournent dans `orbit.service`; Orbit écoute uniquement sur `127.0.0.1:3000` et PDF Studio reste relayé sur le port local `3001`. Le script n’installe ni VPN ni proxy HTTPS et n’ouvre aucun port public. Pour un déploiement distant, configure Caddy ou un autre reverse proxy HTTPS ainsi que la connexion Google décrite ci-dessus. L'installation configure le service en mode production, où l'accès est fermé si Google n'est pas configuré.
 
 Prérequis : Debian ou Ubuntu, un compte de connexion `dashboard`, le dépôt dans `/home/dashboard/DashBoard`, et Node.js 18+ dans `/usr/bin/node`. Le script installe Docker Engine et Compose depuis le dépôt officiel si Docker est absent. Le compte `dashboard` doit pouvoir écrire dans le dépôt. L’unité système donne au processus le groupe Docker; ce groupe confère pratiquement les droits root.
 

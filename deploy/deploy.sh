@@ -72,9 +72,12 @@ check_node() {
 
 wait_for_app() {
   local attempt
-  printf 'Attente de PDF Studio sur 127.0.0.1:3000…\n'
+  printf 'Attente d’Orbit et de l’API PDF Studio…\n'
   for attempt in {1..180}; do
-    if curl --fail --silent --max-time 4 http://127.0.0.1:3000/pdf/api/healthz >/dev/null; then
+    if curl --fail --silent --max-time 4 http://127.0.0.1:3000/auth/status >/dev/null &&
+      docker compose --env-file "$APP_DIR/pdf-studio/.env" -f "$APP_DIR/pdf-studio/compose.yaml" \
+        exec -T api python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3)' \
+        >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
@@ -121,6 +124,7 @@ SupplementaryGroups=docker
 WorkingDirectory=$APP_DIR
 Environment=HOST=127.0.0.1
 Environment=PORT=3000
+Environment=NODE_ENV=production
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EnvironmentFile=-/etc/orbit/orbit.env
 ExecStart=$NODE_BIN $APP_DIR/start.js

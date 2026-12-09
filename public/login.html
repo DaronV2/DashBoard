@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#18213a">
+    <title>Connexion — Orbit</title>
+    <link rel="stylesheet" href="/login.css">
+  </head>
+  <body>
+    <main class="login-card">
+      <a class="brand" href="/" aria-label="Orbit, accueil">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span>orbit<span class="brand-period">.</span></span>
+      </a>
+      <h1>Connexion privée</h1>
+      <p class="description">Connecte-toi avec un compte Google autorisé pour accéder à ton espace.</p>
+      <p class="message" id="login-message" role="status" hidden></p>
+      <a class="google-button" id="login-button" href="/auth/login">
+        <span class="google-mark" aria-hidden="true">G</span>
+        Continuer avec Google
+      </a>
+      <p class="footnote">Seuls les comptes ajoutés à la liste d’accès peuvent se connecter.</p>
+    </main>
+    <script src="/login.js" defer></script>
+  </body>
+</html>
