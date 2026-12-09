@@ -10,7 +10,7 @@ Prérequis : Node.js 18 ou plus récent et Docker Compose v2.
 npm start
 ```
 
-Cette commande construit et démarre toute la stack Docker Compose : Orbit, PDF Studio et PostgreSQL. Ouvre [http://127.0.0.1:3000](http://127.0.0.1:3000). Les applications sont enregistrées dans `data/apps.json`, et les documents PDF dans `pdf-studio/data/`.
+Cette commande construit et démarre toute la stack Docker Compose : Orbit, PDF Studio et PostgreSQL. Ouvre [http://127.0.0.1:3000](http://127.0.0.1:3000). En production, les applications et leurs favicons sont séparés par compte Google dans `data/accounts/`; sans authentification, Orbit utilise `data/apps.json`. Les documents PDF sont enregistrés dans `pdf-studio/data/`.
 
 Ajoute l'URL publique de chaque application (par exemple une URL `*.vercel.app`). Orbit récupère sa favicon depuis `/favicon.ico` et l'enregistre localement avec les données de l'application ; si aucune favicon compatible n'est disponible, le tableau de bord affiche une initiale. Orbit vérifie le chemin indiqué toutes les minutes et affiche le code HTTP et le temps de réponse. Une réponse HTTP 4xx/5xx est signalée comme une erreur, tandis qu'une absence de réponse est signalée hors ligne. Pour lire aussi le dernier statut de déploiement Vercel, configure un jeton API sur le serveur puis ajoute l'identifiant ou le nom du projet dans la fiche de l'application.
 
@@ -56,6 +56,7 @@ GOOGLE_CLIENT_ID=identifiant-client-google
 GOOGLE_CLIENT_SECRET=secret-client-google
 GOOGLE_REDIRECT_URI=https://orbit.louisnie.dev/auth/callback
 GOOGLE_ALLOWED_EMAILS=mon-compte@gmail.com,autre-compte@example.com
+GOOGLE_DATA_OWNER_EMAIL=mon-compte@gmail.com
 ```
 
 Crée le dossier et le fichier si nécessaire, puis édite-le :
@@ -70,6 +71,8 @@ sudo systemctl restart orbit.service
 ```
 
 Mets uniquement les comptes voulus dans `GOOGLE_ALLOWED_EMAILS`, séparés par des virgules. Le serveur vérifie l'adresse confirmée par Google et compare les adresses sans tenir compte des majuscules.
+
+Chaque compte Google autorisé possède sa propre liste d'applications, identifiée par l'identifiant stable Google du compte; les favoris ne sont pas partagés. Définis `GOOGLE_DATA_OWNER_EMAIL` sur l'adresse qui doit conserver les applications déjà présentes dans `data/apps.json`. Au premier chargement connecté de ce compte, Orbit copie les données existantes et les favicons dans son espace dédié sans supprimer l'original. Les autres comptes commencent avec une liste vide. Si `GOOGLE_DATA_OWNER_EMAIL` est omis, la première adresse de `GOOGLE_ALLOWED_EMAILS` est utilisée.
 
 Les connexions utilisent OAuth avec `state`, PKCE et des cookies `Secure`, `HttpOnly` et `SameSite=Lax`. Les cookies nécessitent HTTPS. Ne configure jamais une URL de redirection HTTP en production et ne place pas le secret client dans Git ou dans le navigateur.
 

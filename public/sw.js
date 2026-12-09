@@ -1,4 +1,4 @@
-const CACHE_NAME = "orbit-shell-v2";
+const CACHE_NAME = "orbit-shell-v3";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -46,6 +46,11 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(request));
+    return;
+  }
+
+  if (url.pathname.startsWith("/favicons/")) {
+    event.respondWith(fetch(request, { cache: "no-store" }));
     return;
   }
 

@@ -26,7 +26,20 @@ body {
 
 button, input { font: inherit; }
 button { cursor: pointer; }
-.app-shell { min-height: 100vh; }
+.app-shell { position: relative; min-height: 100vh; isolation: isolate; }
+.app-shell::before {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  width: min(48vw, 580px);
+  height: min(78vh, 760px);
+  background: url("/dot-art.png") right bottom / contain no-repeat;
+  content: "";
+  opacity: 1;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
 
 .sidebar {
   position: fixed;
@@ -487,6 +500,7 @@ h1 span { color: #2456d7; }
   .workspace-label, .workspace-copy, .chevron { display: none; }
 }
 @media (max-width: 560px) {
+  .app-shell::before { width: 82vw; height: 58vh; }
   .page-heading > div:first-child::after { top: -8px; right: 0; width: 24px; height: 24px; }
   .summary-card { min-height: 125px; }
   .summary-card::after { width: 36px; height: 36px; }

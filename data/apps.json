@@ -9,8 +9,8 @@
     "check": {
       "status": "online",
       "code": 200,
-      "latency": 3713,
-      "checkedAt": "2026-12-09T13:04:29.349Z",
+      "latency": 3148,
+      "checkedAt": "2026-12-09T15:08:30.089Z",
       "error": null
     },
     "favicon": "/favicons/55b2063f-603d-4c55-b6eb-e3b75a32b95f.ico",

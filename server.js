@@ -4,6 +4,7 @@ const dns = require("node:dns").promises;
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
+const { createAccountApps } = require("./account-apps");
 const {
   createHash,
   randomBytes,
@@ -38,9 +39,7 @@ loadEnvironmentFile();
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "127.0.0.1";
-const DATA_DIR = path.join(__dirname, "data");
-const DATA_FILE = path.join(DATA_DIR, "apps.json");
-const FAVICON_DIR = path.join(DATA_DIR, "favicons");
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const MAX_APPS = 100;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -58,6 +57,7 @@ const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || "";
 const GOOGLE_ALLOWED_EMAILS = new Set(
   (process.env.GOOGLE_ALLOWED_EMAILS || "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean),
 );
+const GOOGLE_DATA_OWNER_EMAIL = (process.env.GOOGLE_DATA_OWNER_EMAIL || GOOGLE_ALLOWED_EMAILS.values().next().value || "").trim().toLowerCase();
 const GOOGLE_AUTH_CONFIGURED = Boolean(
   GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && GOOGLE_REDIRECT_URI && GOOGLE_ALLOWED_EMAILS.size,
 );
@@ -67,23 +67,7 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const OAUTH_TTL_MS = 10 * 60 * 1000;
 const sessions = new Map();
 const oauthRequests = new Map();
-
-function readApps() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DATA_FILE)) return [];
-  const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-  if (!Array.isArray(parsed)) throw new Error("Le fichier des applications est invalide.");
-  return parsed;
-}
-
-let apps = readApps();
-
-function saveApps() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const temporaryFile = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(temporaryFile, JSON.stringify(apps, null, 2));
-  fs.renameSync(temporaryFile, DATA_FILE);
-}
+const accountApps = createAccountApps(DATA_DIR, GOOGLE_DATA_OWNER_EMAIL);
 
 function sendJson(response, status, value) {
   response.writeHead(status, {
@@ -260,7 +244,9 @@ async function completeGoogleLogin(request, response, url) {
   sessions.set(createHash("sha256").update(sessionToken).digest("base64url"), {
     user: {
       email,
-      name: typeof profile.name === "string" ? profile.name.slice(0, 100) : email,
+      name: typeof profile.name === "string" && profile.name.trim()
+        ? profile.name.trim().slice(0, 100)
+        : email,
       sub: profile.sub,
     },
     expiresAt,
@@ -487,7 +473,7 @@ function requestFaviconOnce(url) {
   });
 }
 
-async function fetchFavicon(app) {
+async function fetchFavicon(app, faviconsDir) {
   let url = new URL("/favicon.ico", app.url);
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
     url = await validatePublicUrl(url.toString());
@@ -499,8 +485,8 @@ async function fetchFavicon(app) {
     }
     if (!favicon) return;
 
-    fs.mkdirSync(FAVICON_DIR, { recursive: true });
-    fs.writeFileSync(path.join(FAVICON_DIR, `${app.id}.${favicon.extension}`), favicon.body);
+    fs.mkdirSync(faviconsDir, { recursive: true });
+    fs.writeFileSync(path.join(faviconsDir, `${app.id}.${favicon.extension}`), favicon.body);
     app.favicon = `/favicons/${app.id}.${favicon.extension}`;
     return;
   }
@@ -526,6 +512,21 @@ async function checkApp(app) {
   ]);
   app.check = httpCheck;
   app.vercel = vercelCheck;
+}
+
+async function checkAndSaveApps(user, appsToCheck) {
+  await Promise.all(appsToCheck.map(checkApp));
+  const { storage, apps } = accountApps.load(user);
+  const checkedApps = new Map(appsToCheck.map((app) => [app.id, app]));
+  for (const app of apps) {
+    const checked = checkedApps.get(app.id);
+    if (!checked || checked.url !== app.url || checked.healthPath !== app.healthPath ||
+        checked.vercelProjectId !== app.vercelProjectId) continue;
+    app.check = checked.check;
+    app.vercel = checked.vercel;
+  }
+  accountApps.save(storage, apps);
+  return apps;
 }
 
 async function checkVercelDeployment(projectId) {
@@ -625,7 +626,9 @@ function validateAppInput(body) {
   return { name, url: url.toString().replace(/\/$/, ""), healthPath, vercelProjectId };
 }
 
-async function handleApi(request, response, url) {
+async function handleApi(request, response, url, user) {
+  const { storage, apps } = accountApps.load(user);
+
   if (request.method === "GET" && url.pathname === "/api/apps") {
     return sendJson(response, 200, { apps, vercelConfigured: Boolean(VERCEL_TOKEN) });
   }
@@ -642,20 +645,20 @@ async function handleApi(request, response, url) {
       check: null,
     };
     try {
-      await fetchFavicon(app);
+      await fetchFavicon(app, storage.faviconsDir);
     } catch (error) {
       console.warn(`Impossible de récupérer la favicon de ${app.url} :`, error.message);
     }
     apps.push(app);
-    saveApps();
-    void checkApp(app).then(saveApps).catch((error) => console.error("Échec de sauvegarde du statut :", error));
+    accountApps.save(storage, apps);
+    void checkAndSaveApps(user, [app])
+      .catch((error) => console.error("Échec de sauvegarde du statut :", error));
     return sendJson(response, 201, { app, vercelConfigured: Boolean(VERCEL_TOKEN) });
   }
 
   if (request.method === "POST" && url.pathname === "/api/check") {
-    await Promise.all(apps.map(checkApp));
-    saveApps();
-    return sendJson(response, 200, { apps, vercelConfigured: Boolean(VERCEL_TOKEN) });
+    const checkedApps = await checkAndSaveApps(user, apps);
+    return sendJson(response, 200, { apps: checkedApps, vercelConfigured: Boolean(VERCEL_TOKEN) });
   }
 
   const updateMatch = url.pathname.match(/^\/api\/apps\/([a-f0-9-]+)$/i);
@@ -668,8 +671,9 @@ async function handleApi(request, response, url) {
     }
     app.vercelProjectId = body.vercelProjectId.trim();
     app.vercel = null;
-    saveApps();
-    void checkApp(app).then(saveApps).catch((error) => console.error("Échec de sauvegarde du statut :", error));
+    accountApps.save(storage, apps);
+    void checkAndSaveApps(user, [app])
+      .catch((error) => console.error("Échec de sauvegarde du statut :", error));
     return sendJson(response, 200, { app, vercelConfigured: Boolean(VERCEL_TOKEN) });
   }
 
@@ -679,17 +683,17 @@ async function handleApi(request, response, url) {
     if (index === -1) return sendJson(response, 404, { error: "Application introuvable." });
     const [app] = apps.splice(index, 1);
     for (const extension of ["avif", "gif", "ico", "jpg", "png", "webp"]) {
-      const faviconPath = path.join(FAVICON_DIR, `${app.id}.${extension}`);
+      const faviconPath = path.join(storage.faviconsDir, `${app.id}.${extension}`);
       if (fs.existsSync(faviconPath)) fs.unlinkSync(faviconPath);
     }
-    saveApps();
+    accountApps.save(storage, apps);
     return sendJson(response, 200, { ok: true });
   }
 
   return sendJson(response, 404, { error: "Route introuvable." });
 }
 
-function serveStatic(response, pathname) {
+function serveStatic(response, pathname, user) {
   const faviconMatch = pathname.match(/^\/favicons\/([a-f0-9-]+)\.(avif|gif|ico|jpg|png|webp)$/i);
   if (faviconMatch) {
     const faviconId = faviconMatch[1].toLowerCase();
@@ -702,7 +706,8 @@ function serveStatic(response, pathname) {
       png: "image/png",
       webp: "image/webp",
     };
-    const filePath = path.join(FAVICON_DIR, `${faviconId}.${extension}`);
+    const { faviconsDir } = accountApps.getStorage(user);
+    const filePath = path.join(faviconsDir, `${faviconId}.${extension}`);
     if (!fs.existsSync(filePath)) {
       response.writeHead(404);
       return response.end("Introuvable");
@@ -723,6 +728,7 @@ function serveStatic(response, pathname) {
     "/": ["index.html", "text/html; charset=utf-8"],
     "/index.html": ["index.html", "text/html; charset=utf-8"],
     "/styles.css": ["styles.css", "text/css; charset=utf-8"],
+    "/dot-art.png": ["dot-art.png", "image/png"],
     "/app.js": ["app.js", "text/javascript; charset=utf-8"],
     "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json; charset=utf-8"],
     "/sw.js": ["sw.js", "text/javascript; charset=utf-8"],
@@ -751,11 +757,12 @@ function serveStatic(response, pathname) {
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+    const user = GOOGLE_AUTH_ENABLED ? sessionFor(request)?.user || null : null;
     if (url.pathname === "/auth/status" || url.pathname.startsWith("/auth/")) {
       await handleAuthRoute(request, response, url);
-    } else if (GOOGLE_AUTH_ENABLED && url.pathname === "/login" && sessionFor(request)) {
+    } else if (GOOGLE_AUTH_ENABLED && url.pathname === "/login" && user) {
       redirect(response, "/");
-    } else if (GOOGLE_AUTH_ENABLED && !sessionFor(request)) {
+    } else if (GOOGLE_AUTH_ENABLED && !user) {
       if (url.pathname.startsWith("/api/") || url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
         return sendJson(response, 401, { error: "Connexion requise." });
       }
@@ -776,16 +783,16 @@ const server = http.createServer(async (request, response) => {
       if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
         proxyPdfStudio(request, response, url);
       } else if (url.pathname.startsWith("/api/")) {
-        await handleApi(request, response, url);
+        await handleApi(request, response, url, user);
       } else {
-        serveStatic(response, url.pathname);
+        serveStatic(response, url.pathname, user);
       }
     } else if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
       proxyPdfStudio(request, response, url);
     } else if (url.pathname.startsWith("/api/")) {
-      await handleApi(request, response, url);
+      await handleApi(request, response, url, user);
     } else {
-      serveStatic(response, url.pathname);
+      serveStatic(response, url.pathname, user);
     }
   } catch (error) {
     if (!response.headersSent) {

@@ -192,6 +192,7 @@ async function loadAuthStatus() {
   if (!status.user) return;
 
   const initial = status.user.name.trim().slice(0, 1).toLocaleUpperCase("fr") || "G";
+  document.querySelector("#greeting-name").textContent = status.user.name;
   document.querySelector("#profile-name").textContent = status.user.name;
   document.querySelector("#profile-email").textContent = status.user.email;
   document.querySelector(".profile-avatar").textContent = initial;
