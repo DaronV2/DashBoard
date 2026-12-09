@@ -55,6 +55,9 @@ ensure_docker() {
     apt-get install -y docker-compose-plugin || fail "installation de docker-compose-plugin impossible."
   fi
   systemctl enable --now docker.service
+  if ! getent group docker >/dev/null; then
+    groupadd --system docker
+  fi
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 indisponible; installe docker-compose-plugin."
 }
 
@@ -84,14 +87,19 @@ install_deployment() {
   [[ "$EUID" -eq 0 ]] || fail "la commande install doit être exécutée comme root."
   check_checkout
   getent passwd "$APP_USER" >/dev/null || fail "crée d'abord le compte Linux $APP_USER."
-  getent group docker >/dev/null || fail "le groupe docker est absent; l'installation Docker a échoué."
-  runuser -u "$APP_USER" -- test -w "$APP_DIR" || fail "$APP_DIR doit être accessible en écriture au compte $APP_USER."
-  for command_name in apt-get curl getent install runuser systemctl systemd-analyze; do
+  for command_name in apt-get getent groupadd install runuser systemctl systemd-analyze visudo; do
     command -v "$command_name" >/dev/null 2>&1 || fail "commande requise introuvable: $command_name."
   done
+  visudo -c >/dev/null || fail "corrige les fichiers sudoers existants avant l’installation."
+  if ! command -v curl >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y ca-certificates curl
+  fi
   check_node
   ensure_docker
-  command -v visudo >/dev/null 2>&1 || fail "visudo est requis pour valider la règle sudoers."
+  getent group "$APP_USER" >/dev/null || fail "le groupe Linux $APP_USER est absent."
+  getent group docker >/dev/null || fail "le groupe docker est absent après l'installation de Docker."
+  runuser -u "$APP_USER" -- test -w "$APP_DIR" || fail "$APP_DIR doit être accessible en écriture au compte $APP_USER."
 
   local unit_tmp sudoers_tmp
   unit_tmp="$(mktemp /tmp/orbit.XXXXXX.service)"
