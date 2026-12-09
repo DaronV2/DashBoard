@@ -6,7 +6,7 @@ APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SERVICE_NAME=orbit.service
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}"
 SUDOERS_FILE=/etc/sudoers.d/orbit-deploy
-NODE_BIN=/usr/bin/node
+ORBIT_DATA_DIR=/var/lib/orbit/data
 
 fail() {
   printf 'Erreur : %s\n' "$1" >&2
@@ -22,7 +22,7 @@ EOF
 }
 
 check_checkout() {
-  [[ -f "$APP_DIR/start.js" && -f "$APP_DIR/package.json" ]] || fail "exécute le script depuis le dépôt DashBoard."
+  [[ -f "$APP_DIR/Dockerfile" && -f "$APP_DIR/pdf-studio/compose.yaml" ]] || fail "exécute le script depuis le dépôt DashBoard."
   [[ "$APP_DIR" == "/home/dashboard/DashBoard" ]] || fail "le déploiement attend le dépôt dans /home/dashboard/DashBoard."
 }
 
@@ -61,36 +61,62 @@ ensure_docker() {
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 indisponible; installe docker-compose-plugin."
 }
 
-check_node() {
-  [[ -x "$NODE_BIN" ]] || fail "Node.js doit être installé dans /usr/bin/node."
-  local version major
-  version="$("$NODE_BIN" --version)"
-  major="${version#v}"
-  major="${major%%.*}"
-  [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 18 )) || fail "Node.js 18+ requis, version trouvée: $version."
+ensure_compose_env() {
+  local env_file="$APP_DIR/pdf-studio/.env"
+  if [[ ! -e "$env_file" ]]; then
+    local password
+    password="$(openssl rand -hex 32)"
+    install -o "$APP_USER" -g "$APP_USER" -m 0600 /dev/null "$env_file"
+    printf 'POSTGRES_PASSWORD=%s\n' "$password" >"$env_file"
+    unset password
+    printf 'Secret PostgreSQL créé dans pdf-studio/.env.\n'
+  else
+    chown "$APP_USER:$APP_USER" "$env_file"
+    chmod 0600 "$env_file"
+  fi
+
+  if ! grep -Eq '^POSTGRES_PASSWORD=.+$' "$env_file"; then
+    fail "pdf-studio/.env doit contenir POSTGRES_PASSWORD non vide."
+  fi
+}
+
+prepare_orbit_data() {
+  install -d -o "$APP_USER" -g "$APP_USER" -m 0750 "$ORBIT_DATA_DIR"
+  if [[ -f "$APP_DIR/data/apps.json" && ! -e "$ORBIT_DATA_DIR/apps.json" ]]; then
+    install -o "$APP_USER" -g "$APP_USER" -m 0640 "$APP_DIR/data/apps.json" "$ORBIT_DATA_DIR/apps.json"
+  fi
+  if [[ -d "$APP_DIR/data/favicons" && ! -e "$ORBIT_DATA_DIR/favicons" ]]; then
+    cp -a "$APP_DIR/data/favicons" "$ORBIT_DATA_DIR/favicons"
+    chown -R "$APP_USER:$APP_USER" "$ORBIT_DATA_DIR/favicons"
+  fi
+  chown -R "$APP_USER:$APP_USER" "$ORBIT_DATA_DIR"
 }
 
 wait_for_app() {
   local attempt
+  local compose_file="$APP_DIR/pdf-studio/compose.yaml"
+  local compose_args=(--env-file "$APP_DIR/pdf-studio/.env" -f "$compose_file")
   printf 'Attente d’Orbit et de l’API PDF Studio…\n'
   for attempt in {1..180}; do
     if curl --fail --silent --max-time 4 http://127.0.0.1:3000/auth/status >/dev/null &&
-      docker compose --env-file "$APP_DIR/pdf-studio/.env" -f "$APP_DIR/pdf-studio/compose.yaml" \
+      curl --fail --silent --max-time 4 http://127.0.0.1:3000/pdf >/dev/null &&
+      docker compose "${compose_args[@]}" \
         exec -T api python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3)' \
         >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
   done
-  journalctl -u "$SERVICE_NAME" -n 80 --no-pager >&2 || true
-  fail "PDF Studio ne répond pas après six minutes; consulte les journaux ci-dessus."
+  docker compose "${compose_args[@]}" ps >&2 || true
+  docker compose "${compose_args[@]}" logs --tail=80 api web orbit >&2 || true
+  fail "Orbit ou PDF Studio ne répond pas après six minutes; consulte les journaux ci-dessus."
 }
 
 install_deployment() {
   [[ "$EUID" -eq 0 ]] || fail "la commande install doit être exécutée comme root."
   check_checkout
   getent passwd "$APP_USER" >/dev/null || fail "crée d'abord le compte Linux $APP_USER."
-  for command_name in apt-get getent groupadd install runuser systemctl systemd-analyze visudo; do
+  for command_name in apt-get getent groupadd install runuser systemctl systemd-analyze visudo openssl; do
     command -v "$command_name" >/dev/null 2>&1 || fail "commande requise introuvable: $command_name."
   done
   visudo -c >/dev/null || fail "corrige les fichiers sudoers existants avant l’installation."
@@ -98,11 +124,16 @@ install_deployment() {
     apt-get update
     apt-get install -y ca-certificates curl
   fi
-  check_node
   ensure_docker
   getent group "$APP_USER" >/dev/null || fail "le groupe Linux $APP_USER est absent."
   getent group docker >/dev/null || fail "le groupe docker est absent après l'installation de Docker."
   runuser -u "$APP_USER" -- test -w "$APP_DIR" || fail "$APP_DIR doit être accessible en écriture au compte $APP_USER."
+  ensure_compose_env
+  prepare_orbit_data
+
+  local orbit_uid orbit_gid
+  orbit_uid="$(id -u "$APP_USER")"
+  orbit_gid="$(id -g "$APP_USER")"
 
   local unit_tmp sudoers_tmp
   unit_tmp="$(mktemp /tmp/orbit.XXXXXX.service)"
@@ -117,22 +148,21 @@ Requires=docker.service
 After=network-online.target docker.service
 
 [Service]
-Type=simple
+Type=oneshot
 User=$APP_USER
 Group=$APP_USER
 SupplementaryGroups=docker
 WorkingDirectory=$APP_DIR
-Environment=HOST=127.0.0.1
-Environment=PORT=3000
 Environment=NODE_ENV=production
-Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=ORBIT_DATA_DIR=$ORBIT_DATA_DIR
+Environment=ORBIT_UID=$orbit_uid
+Environment=ORBIT_GID=$orbit_gid
 EnvironmentFile=-/etc/orbit/orbit.env
-ExecStart=$NODE_BIN $APP_DIR/start.js
-Restart=on-failure
-RestartSec=5s
-KillMode=mixed
-KillSignal=SIGTERM
-TimeoutStopSec=60s
+ExecStart=/usr/bin/docker compose --env-file $APP_DIR/pdf-studio/.env -f $APP_DIR/pdf-studio/compose.yaml up -d --build --remove-orphans
+ExecStop=/usr/bin/docker compose --env-file $APP_DIR/pdf-studio/.env -f $APP_DIR/pdf-studio/compose.yaml down
+RemainAfterExit=yes
+TimeoutStartSec=0
+TimeoutStopSec=120s
 
 [Install]
 WantedBy=multi-user.target
@@ -160,7 +190,7 @@ EOF
   systemctl restart "$SERVICE_NAME"
   wait_for_app
   systemctl --no-pager --full status "$SERVICE_NAME"
-  printf 'Installation terminée. Orbit écoute uniquement sur 127.0.0.1:3000.\n'
+  printf 'Installation terminée. Orbit et PDF Studio sont gérés par Docker Compose; Orbit reste lié à 127.0.0.1:3000.\n'
 }
 
 deploy_update() {

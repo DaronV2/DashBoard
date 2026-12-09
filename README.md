@@ -4,13 +4,13 @@ Dashboard personnel pour regrouper des applications web et surveiller leur dispo
 
 ## Démarrer
 
-Prérequis : Node.js 18 ou plus récent. Docker Compose v2 est également requis pour PDF Studio.
+Prérequis : Node.js 18 ou plus récent et Docker Compose v2.
 
 ```powershell
 npm start
 ```
 
-Cette commande démarre Orbit et PDF Studio ensemble. Ouvre [http://127.0.0.1:3000](http://127.0.0.1:3000) ; les applications ajoutées et leur dernier statut sont enregistrés dans `data/apps.json`. Sans Docker Compose, Orbit reste disponible et la page PDF affiche son état indisponible.
+Cette commande construit et démarre toute la stack Docker Compose : Orbit, PDF Studio et PostgreSQL. Ouvre [http://127.0.0.1:3000](http://127.0.0.1:3000). Les applications sont enregistrées dans `data/apps.json`, et les documents PDF dans `pdf-studio/data/`.
 
 Ajoute l'URL publique de chaque application (par exemple une URL `*.vercel.app`). Orbit récupère sa favicon depuis `/favicon.ico` et l'enregistre localement avec les données de l'application ; si aucune favicon compatible n'est disponible, le tableau de bord affiche une initiale. Orbit vérifie le chemin indiqué toutes les minutes et affiche le code HTTP et le temps de réponse. Une réponse HTTP 4xx/5xx est signalée comme une erreur, tandis qu'une absence de réponse est signalée hors ligne. Pour lire aussi le dernier statut de déploiement Vercel, configure un jeton API sur le serveur puis ajoute l'identifiant ou le nom du projet dans la fiche de l'application.
 
@@ -31,20 +31,10 @@ Le fichier `.env` est ignoré par Git. Redémarre Orbit après l'avoir modifié.
 sudo install -d -m 700 /etc/orbit
 sudo install -m 600 /dev/null /etc/orbit/orbit.env
 sudoedit /etc/orbit/orbit.env
+sudo systemctl restart orbit.service
 ```
 
-Dans l'éditeur, ajoute `VERCEL_TOKEN=...` avec ton jeton puis enregistre le fichier. Ne partage pas son contenu. Ajoute cette directive dans la section `[Service]` de `/etc/systemd/system/orbit.service` :
-
-```ini
-EnvironmentFile=-/etc/orbit/orbit.env
-```
-
-Puis recharge le service :
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl restart orbit
-```
+Dans l'éditeur, ajoute `VERCEL_TOKEN=...` avec ton jeton puis enregistre le fichier. Ne partage pas son contenu. L'unité systemd installée par le script charge déjà ce fichier; le redémarrage recrée le conteneur Orbit avec les nouvelles variables sans supprimer les données.
 
 Si le projet est dans une équipe Vercel et que le jeton ne sélectionne pas déjà cette équipe, ajoute également `VERCEL_TEAM_ID=team_...` dans le fichier d'environnement. Dans Orbit, ajoute ou modifie une application puis renseigne son ID ou son nom de projet Vercel. Orbit interroge `GET /v7/deployments` avec `target=production` et affiche son dernier état de déploiement. Le contrôle HTTP reste indépendant et mesure l'accessibilité du site.
 
@@ -87,13 +77,13 @@ Les connexions utilisent OAuth avec `state`, PKCE et des cookies `Secure`, `Http
 
 Orbit inclut un accès à PDF Studio, un atelier PDF privé basé sur Next.js 15, FastAPI, Python 3.12, pikepdf, LibreOffice headless et PostgreSQL. Il conserve les originaux, écrit chaque transformation dans une nouvelle version et n’envoie pas les fichiers à un fournisseur.
 
-Le premier démarrage génère `pdf-studio/.env` avec un secret PostgreSQL aléatoire et le protège des commits. Depuis Orbit, choisis **PDF Studio** dans la navigation : l’interface apparaît sous `/pdf`, sur le même domaine et dans le même onglet. Les détails d’architecture, de stockage et de sauvegarde sont dans [pdf-studio/README.md](pdf-studio/README.md).
+Le premier démarrage génère `pdf-studio/.env` avec un secret PostgreSQL aléatoire et le protège des commits. L’application, PostgreSQL, l’API et l’interface PDF Studio tournent dans des services Compose distincts. Seul Orbit publie un port sur localhost; les autres services restent sur le réseau Docker privé. Depuis Orbit, choisis **PDF Studio** dans la navigation : l’interface apparaît sous `/pdf`, sur le même domaine et dans le même onglet. Les détails d’architecture, de stockage et de sauvegarde sont dans [pdf-studio/README.md](pdf-studio/README.md).
 
 ## Déployer sur un VPS Linux
 
-Tout le déploiement est regroupé dans `deploy/deploy.sh`. Orbit et PDF Studio tournent dans `orbit.service`; Orbit écoute uniquement sur `127.0.0.1:3000` et PDF Studio reste relayé sur le port local `3001`. Le script n’installe ni VPN ni proxy HTTPS et n’ouvre aucun port public. Pour un déploiement distant, configure Caddy ou un autre reverse proxy HTTPS ainsi que la connexion Google décrite ci-dessus. L'installation configure le service en mode production, où l'accès est fermé si Google n'est pas configuré.
+Tout le déploiement applicatif passe par le [Dockerfile](Dockerfile) et `pdf-studio/compose.yaml` : Orbit, PDF Studio, son API et PostgreSQL sont des conteneurs séparés, démarrés ensemble par `orbit.service`. Seul Orbit est publié sur `127.0.0.1:3000`, derrière Caddy; les autres services ne publient aucun port. Le service systemd utilise Docker Compose et ne nécessite pas Node.js installé sur le VPS. Les données Orbit sont conservées dans `/var/lib/orbit/data`; les fichiers PDF et la base restent dans `pdf-studio/data/`. L'installation ne supprime pas les volumes.
 
-Prérequis : Debian ou Ubuntu, un compte de connexion `dashboard`, le dépôt dans `/home/dashboard/DashBoard`, et Node.js 18+ dans `/usr/bin/node`. Le script installe Docker Engine et Compose depuis le dépôt officiel si Docker est absent. Le compte `dashboard` doit pouvoir écrire dans le dépôt. L’unité système donne au processus le groupe Docker; ce groupe confère pratiquement les droits root.
+Prérequis : Debian ou Ubuntu, un compte de connexion `dashboard` et le dépôt dans `/home/dashboard/DashBoard`. Le script installe Docker Engine et Compose depuis le dépôt officiel si Docker est absent. Le compte `dashboard` doit pouvoir écrire dans le dépôt et a accès au socket Docker; le groupe Docker confère pratiquement les droits root.
 
 Après avoir récupéré le dépôt et vérifié que les changements locaux et les données de `data/apps.json` sont sauvegardés, lance une seule fois depuis root :
 
@@ -103,6 +93,8 @@ bash deploy/deploy.sh install
 ```
 
 Cette commande vérifie les prérequis, sauvegarde les fichiers systemd/sudoers existants, installe `orbit.service`, configure l’autorisation sudo restreinte et démarre Orbit avec PDF Studio. Le premier démarrage crée `pdf-studio/.env`; ne partage jamais ce fichier. Les journaux sont disponibles avec `journalctl -u orbit.service -n 100 --no-pager`.
+
+Avant l’installation, place les identifiants Google et la whitelist dans `/etc/orbit/orbit.env` avec le propriétaire `root:root` et les permissions `600`, selon la section [Protéger l’accès avec Google](#protéger-laccès-avec-google). Le secret PostgreSQL est généré automatiquement s’il n’existe pas. Au premier lancement sur ce VPS, le script copie aussi les données Orbit existantes vers `/var/lib/orbit/data`. Si PostgreSQL a déjà été initialisé avec un autre mot de passe que celui de `pdf-studio/.env`, l’API ne pourra pas démarrer. Synchronise alors les mots de passe une seule fois sans supprimer la base : lance `docker compose --env-file pdf-studio/.env -f pdf-studio/compose.yaml exec postgres psql -U pdf_local -d pdf_local`, tape `\password pdf_local`, saisis le mot de passe `POSTGRES_PASSWORD` demandé dans `.env` deux fois puis quitte avec `\q`. Ne colle jamais ce secret dans le terminal partagé ou dans Git.
 
 Pour les mises à jour suivantes, connecte-toi comme `dashboard` et lance :
 

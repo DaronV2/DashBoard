@@ -1,0 +1,9 @@
+.git
+.env
+orbit.env
+data/
+pdf-studio/
+deploy/
+test/
+README.md
+*.md

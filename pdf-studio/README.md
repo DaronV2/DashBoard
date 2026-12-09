@@ -4,21 +4,21 @@ Atelier PDF personnel intégré à Orbit. Le traitement s’exécute dans les co
 
 ## Démarrer
 
-Prérequis : Node.js 18+ et Docker avec Docker Compose v2. Depuis la racine du dépôt, une seule commande démarre Orbit et PDF Studio :
+Prérequis : Node.js 18+ et Docker avec Docker Compose v2. Depuis la racine du dépôt, une seule commande construit et démarre Orbit et PDF Studio :
 
 ```bash
 npm start
 ```
 
-Ouvre <http://127.0.0.1:3000>, puis choisis **PDF Studio** dans la navigation Orbit. Ce premier démarrage crée `pdf-studio/.env` et un mot de passe PostgreSQL aléatoire avec les permissions `0600`, puis construit Next.js 15, l’API FastAPI/Python 3.12 et PostgreSQL. Les images et dépendances doivent être disponibles au premier build. Arrête les services avec `Ctrl+C`.
+Ouvre <http://127.0.0.1:3000>, puis choisis **PDF Studio** dans la navigation Orbit. Ce premier démarrage crée `pdf-studio/.env` et un mot de passe PostgreSQL aléatoire avec les permissions `0600`, puis construit l’image Orbit, Next.js 15, l’API FastAPI/Python 3.12 et PostgreSQL. Les images et dépendances doivent être disponibles au premier build. Arrête les services avec `Ctrl+C`.
 
-L’atelier est servi sous <http://127.0.0.1:3000/pdf>, sur la même origine et dans le même onglet qu’Orbit. Le serveur Next est relayé en interne sur le port local 3001 ; ce port n’est pas l’URL utilisateur. Si Docker Compose est indisponible, Orbit démarre quand même et `/pdf` affiche un état d’indisponibilité récupérable.
+L’atelier est servi sous <http://127.0.0.1:3000/pdf>, sur la même origine et dans le même onglet qu’Orbit. Orbit relaie les requêtes vers le service web sur le réseau Docker privé. Seul le port local 3000 d’Orbit est publié; les services PDF et PostgreSQL ne sont pas directement accessibles depuis l’hôte.
 
 ## Architecture
 
 - `web/` : interface Next.js 15, montée sous le chemin `/pdf`, et proxy vers l’API FastAPI. Le proxy n’expose pas directement PostgreSQL.
 - `api/` : Python 3.12, FastAPI, pikepdf, PyMuPDF, OCRmyPDF/Tesseract, et conversion Office par LibreOffice headless.
-- `compose.yaml` : PostgreSQL 16, API et interface sur un réseau Docker privé. Le port Next est lié à `127.0.0.1:3001` pour le relais local Orbit ; PostgreSQL et l’API ne publient aucun port.
+- `compose.yaml` : Orbit, PostgreSQL 16, API et interface sur un réseau Docker privé. Seul Orbit est lié à `127.0.0.1:3000`; PostgreSQL, l’API et le service web ne publient aucun port.
 - `data/originals/` : copies originales reçues, jamais modifiées par une transformation.
 - `data/outputs/` : sorties PDF immuables avec révision (`v001`, `v002`, …).
 - `data/postgres/` : métadonnées, invitations, consentements et journal d’événements.
@@ -38,7 +38,7 @@ Le mode signature permet de placer un champ dans l’aperçu, de créer un lien 
 
 Le site, l’API et PostgreSQL écoutent uniquement dans la machine/réseau Docker local ; le port web est lié à la boucle locale et le port PostgreSQL n’est pas publié. L’API n’a pas de comptes ou d’authentification : ne change pas cette liaison en `0.0.0.0`, ne transfère pas le port et n’expose pas l’instance au réseau. Une invitation est un lien porteur : transmets-le uniquement au signataire prévu. Les PDF et données de consentement sont conservés dans le dossier local `pdf-studio/data/`.
 
-Le secret PostgreSQL est créé au premier démarrage dans `pdf-studio/.env`, ignoré par Git. `pdf-studio/.env.example` ne contient qu’un marqueur de génération, jamais un vrai secret. Ne partage pas ce fichier ni les sauvegardes. Les transformations ne modifient jamais l’original ; une suppression ou expiration explicite enlève toutefois les fichiers locaux.
+Le secret PostgreSQL est créé au premier démarrage dans `pdf-studio/.env`, ignoré par Git. `pdf-studio/.env.example` ne contient qu’un marqueur de génération, jamais un vrai secret. Ne partage pas ce fichier ni les sauvegardes. Orbit est construit depuis le Dockerfile racine et les secrets Google/Vercel lui sont transmis par l’environnement Compose; sur le VPS, systemd les charge depuis `/etc/orbit/orbit.env`. Les transformations ne modifient jamais l’original ; une suppression ou expiration explicite enlève toutefois les fichiers locaux.
 
 ## Sauvegarde et export
 
