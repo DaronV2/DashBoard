@@ -209,7 +209,18 @@ deploy_update() {
 
   printf 'Mise à jour du dépôt dans %s…\n' "$APP_DIR"
   git -C "$APP_DIR" pull --ff-only
-  sudo -n systemctl restart "$SERVICE_NAME" || fail "sudoers doit autoriser sans mot de passe systemctl restart $SERVICE_NAME."
+  if ! sudo -n systemctl restart "$SERVICE_NAME"; then
+    printf 'Échec du redémarrage de %s. État systemd :\n' "$SERVICE_NAME" >&2
+    if ! sudo -n systemctl --no-pager --full status "$SERVICE_NAME"; then
+      printf 'Impossible de récupérer le statut systemd avec la règle sudoers actuelle.\n' >&2
+    fi
+    printf 'Derniers journaux Docker Compose :\n' >&2
+    if ! docker compose --env-file "$APP_DIR/pdf-studio/.env" \
+      -f "$APP_DIR/pdf-studio/compose.yaml" logs --tail=80 orbit api web; then
+      printf 'Impossible de récupérer les journaux Compose.\n' >&2
+    fi
+    fail "le redémarrage a échoué; le message ci-dessus indique la cause."
+  fi
   wait_for_app
   sudo -n systemctl --no-pager --full status "$SERVICE_NAME" || fail "sudoers doit autoriser sans mot de passe systemctl status $SERVICE_NAME."
   printf 'Déploiement terminé.\n'
