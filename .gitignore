@@ -1,1 +1,8 @@
 .env
+pdf-studio/.env
+pdf-studio/data/
+pdf-studio/web/node_modules/
+pdf-studio/web/.next/
+pdf-studio/api/__pycache__/
+pdf-studio/api/.pytest_cache/
+pdf-studio/api/.venv/

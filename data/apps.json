@@ -9,17 +9,14 @@
     "check": {
       "status": "online",
       "code": 200,
-      "latency": 112,
-      "checkedAt": "2026-11-20T16:39:51.024Z",
+      "latency": 3663,
+      "checkedAt": "2026-12-09T09:19:22.703Z",
       "error": null
     },
     "favicon": "/favicons/55b2063f-603d-4c55-b6eb-e3b75a32b95f.ico",
     "vercel": {
-      "status": "READY",
-      "createdAt": 1794955801108,
-      "deploymentUrl": "https://portfolio-windows98-react-g3n6p6dja-daronv2s-projects.vercel.app",
-      "inspectorUrl": "https://vercel.com/daronv2s-projects/portfolio-windows98-react/CnKXoUeTExQsvbLrPQf1kSkFKt81",
-      "message": null
+      "status": "unconfigured",
+      "message": "Configure VERCEL_TOKEN sur le serveur."
     }
   }
 ]

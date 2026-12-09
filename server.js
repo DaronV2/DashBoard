@@ -43,6 +43,7 @@ const MAX_FAVICON_BYTES = 128 * 1024;
 const MAX_REDIRECTS = 4;
 const VERCEL_TOKEN = process.env.VERCEL_TOKEN || "";
 const VERCEL_TEAM_ID = process.env.VERCEL_TEAM_ID || "";
+const PDF_STUDIO_ORIGIN = process.env.PDF_STUDIO_ORIGIN || "http://127.0.0.1:3001";
 
 function readApps() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -68,6 +69,34 @@ function sendJson(response, status, value) {
     "X-Content-Type-Options": "nosniff",
   });
   response.end(JSON.stringify(value));
+}
+
+function proxyPdfStudio(request, response, url) {
+  const origin = new URL(PDF_STUDIO_ORIGIN);
+  const upstreamUrl = new URL(`${url.pathname}${url.search}`, origin);
+  const transport = origin.protocol === "https:" ? https : http;
+  const upstreamRequest = transport.request(upstreamUrl, {
+    method: request.method,
+    headers: {
+      ...request.headers,
+      host: origin.host,
+      "x-forwarded-host": request.headers.host || origin.host,
+      "x-forwarded-proto": "http",
+    },
+  }, (upstreamResponse) => {
+    response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+    upstreamResponse.pipe(response);
+  });
+
+  upstreamRequest.setTimeout(30000, () => upstreamRequest.destroy(new Error("PDF Studio ne répond pas.")));
+  upstreamRequest.on("error", () => {
+    if (!response.headersSent) {
+      sendJson(response, 502, { error: "PDF Studio est indisponible. Démarre la stack PDF avec npm run pdf." });
+    } else {
+      response.destroy();
+    }
+  });
+  request.pipe(upstreamRequest);
 }
 
 function readJsonBody(request) {
@@ -486,7 +515,9 @@ function serveStatic(response, pathname) {
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
-    if (url.pathname.startsWith("/api/")) {
+    if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
+      proxyPdfStudio(request, response, url);
+    } else if (url.pathname.startsWith("/api/")) {
       await handleApi(request, response, url);
     } else {
       serveStatic(response, url.pathname);
@@ -496,6 +527,15 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, error.status || 400, { error: error.message || "Une erreur est survenue." });
     }
   }
+});
+
+server.on("error", (error) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`Le port ${PORT} est déjà utilisé. Arrête l'ancienne instance Orbit ou choisis un autre PORT.`);
+  } else {
+    console.error(`Impossible de démarrer Orbit : ${error.message}`);
+  }
+  process.exitCode = 1;
 });
 
 server.listen(PORT, HOST, () => {
