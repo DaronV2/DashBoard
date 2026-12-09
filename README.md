@@ -56,52 +56,34 @@ Orbit inclut un accès à PDF Studio, un atelier PDF privé basé sur Next.js 15
 
 Le premier démarrage génère `pdf-studio/.env` avec un secret PostgreSQL aléatoire et le protège des commits. Depuis Orbit, choisis **PDF Studio** dans la navigation : l’interface apparaît sous `/pdf`, sur le même domaine et dans le même onglet. Les détails d’architecture, de stockage et de sauvegarde sont dans [pdf-studio/README.md](pdf-studio/README.md).
 
-## Déployer sur un VPS avec Tailscale
+## Déployer sur un VPS Linux
 
-Cette configuration sert Orbit et PDF Studio uniquement sur le VPS et via le tailnet. Orbit reste lié à `127.0.0.1:3000`; Tailscale Serve fournit l’accès HTTPS privé. Le port PDF `3001` reste lui aussi local et n’a pas besoin d’être publié.
+Tout le déploiement est regroupé dans `deploy/deploy.sh`. Orbit et PDF Studio tournent dans `orbit.service`; Orbit écoute uniquement sur `127.0.0.1:3000` et PDF Studio reste relayé sur le port local `3001`. Le script n’installe ni VPN ni proxy HTTPS et n’ouvre aucun port public. Orbit n’a pas d’authentification intégrée : pour un accès distant, configure séparément un reverse proxy HTTPS avec authentification.
 
-Prérequis : un VPS Linux avec Node.js 18+, Docker Compose v2, Tailscale connecté au tailnet, et le dépôt dans `~/DashBoard`. Le compte Linux qui exécutera Orbit doit accéder au socket Docker. Vérifie que le groupe apparaît avec `id -nG`; si tu dois l’ajouter, le groupe `docker` équivaut pratiquement à un accès root et ne doit être accordé qu’à un compte de confiance :
+Prérequis : Debian ou Ubuntu, un compte de connexion `dashboard`, le dépôt dans `/home/dashboard/DashBoard`, et Node.js 18+ dans `/usr/bin/node`. Le script installe Docker Engine et Compose depuis le dépôt officiel si Docker est absent. Le compte `dashboard` doit pouvoir écrire dans le dépôt. L’unité système donne au processus le groupe Docker; ce groupe confère pratiquement les droits root.
 
-```bash
-sudo usermod -aG docker "$USER"
-```
-
-Déconnecte-toi puis reconnecte-toi après avoir changé les groupes. Vérifie aussi le chemin de Node avec `command -v node`. L’unité fournie suppose `/usr/bin/node` et `~/DashBoard`; adapte `ExecStart` et `WorkingDirectory` dans `deploy/orbit@.service` si ton VPS utilise d’autres chemins.
-
-Depuis la racine du dépôt sur le VPS, installe et démarre l’unité systemd pour ton compte courant :
+Après avoir récupéré le dépôt et vérifié que les changements locaux et les données de `data/apps.json` sont sauvegardés, lance une seule fois depuis root :
 
 ```bash
-sudo install -m 644 deploy/orbit@.service /etc/systemd/system/orbit@.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now "orbit@$(id -un).service"
-sudo systemctl status "orbit@$(id -un).service" --no-pager
+cd /home/dashboard/DashBoard
+bash deploy/deploy.sh install
 ```
 
-Les journaux sont consultables avec `sudo journalctl -u "orbit@$(id -un).service" -f`. Si tu utilises le suivi Vercel, ses secrets peuvent être placés dans `/etc/orbit/<compte>.env` avec des permissions `0600`; ne les mets pas dans le dépôt. Le secret PostgreSQL de PDF Studio est généré localement au premier démarrage.
+Cette commande vérifie les prérequis, sauvegarde les fichiers systemd/sudoers existants, installe `orbit.service`, configure l’autorisation sudo restreinte et démarre Orbit avec PDF Studio. Le premier démarrage crée `pdf-studio/.env`; ne partage jamais ce fichier. Les journaux sont disponibles avec `journalctl -u orbit.service -n 100 --no-pager`.
 
-Avant d’ajouter une règle, vérifie la configuration Serve existante. Active ensuite le proxy HTTPS privé vers Orbit :
+Pour les mises à jour suivantes, connecte-toi comme `dashboard` et lance :
 
 ```bash
-sudo tailscale serve status
-sudo tailscale serve --bg --https=443 http://127.0.0.1:3000
-sudo tailscale serve status
+cd /home/dashboard/DashBoard
+./deploy/deploy.sh deploy
 ```
 
-Active MagicDNS et les certificats HTTPS dans l’administration du tailnet si nécessaire. L’URL affichée par `tailscale serve status` est accessible aux appareils autorisés du tailnet. N’utilise pas `tailscale funnel`, n’ouvre pas le port 3000 dans le pare-feu public et ne remplace pas `HOST=127.0.0.1` par `0.0.0.0`. Avec `--bg`, Tailscale Serve persiste après redémarrage.
-
-Pour publier une mise à jour, connecte-toi au VPS avec le compte applicatif, place-toi dans le dépôt et lance le script. Il refuse un dépôt avec des changements locaux, récupère uniquement une mise à jour fast-forward, redémarre systemd puis attend qu’Orbit réponde en local :
-
-```bash
-cd ~/DashBoard
-./deploy/redeploy.sh
-```
-
-Laisse `ORBIT_SERVICE_NAME` vide pour utiliser `orbit@<utilisateur>.service`. Si l’unité porte un autre nom, passe-le en variable, par exemple `ORBIT_SERVICE_NAME=orbit.service ./deploy/redeploy.sh`. N’exécute pas le script avec `sudo`.
+Le mode `deploy` refuse les changements locaux, ne fait qu’un `git pull --ff-only`, redémarre `orbit.service` sans demande interactive puis attend la réponse de PDF Studio. Si Git détecte une divergence ou des données modifiées, le script s’arrête sans les écraser.
 
 ## Installer Orbit comme une PWA
 
-Orbit est installable depuis son URL HTTPS (par exemple l'adresse privée Tailscale Serve) ou depuis `localhost`. Dans le navigateur du téléphone, ouvre le site puis choisis **Ajouter à l'écran d'accueil** / **Installer l'application**. Sur iPhone, utilise **Partager → Sur l'écran d'accueil** dans Safari.
+Orbit est installable depuis son URL HTTPS ou depuis `localhost`. Dans le navigateur du téléphone, ouvre le site puis choisis **Ajouter à l'écran d'accueil** / **Installer l'application**. Sur iPhone, utilise **Partager → Sur l'écran d'accueil** dans Safari.
 
 Le service worker met en cache uniquement la coque de l'application et ses icônes. Les données, les ajouts, suppressions et contrôles de disponibilité nécessitent une connexion au serveur ; les réponses de l'API ne sont jamais mises en cache. En cas de redéploiement, ferme puis rouvre l'application installée si une ancienne version de l'interface reste affichée.
 
-Le manifeste, la page, les scripts et les styles sont servis avec revalidation pour que les versions installées récupèrent les mises à jour. Pour publier la PWA sur le VPS, pousse ces fichiers, récupère-les dans `~/DashBoard`, puis redémarre le service avec `sudo systemctl restart orbit`.
+Le manifeste, la page, les scripts et les styles sont servis avec revalidation pour que les versions installées récupèrent les mises à jour. Pour publier une mise à jour sur le VPS, utilise `./deploy/deploy.sh deploy` avec le compte `dashboard`.
