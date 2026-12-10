@@ -44,6 +44,19 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  image-editor:
+    build:
+      context: ../image-editor
+    expose:
+      - "4173"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+
   orbit:
     build:
       context: ..
@@ -54,6 +67,7 @@ services:
       PORT: 3000
       DATA_DIR: /app/data
       PDF_STUDIO_ORIGIN: http://web:3000
+      IMAGE_EDITOR_ORIGIN: http://image-editor:4173
       VERCEL_TOKEN: ${VERCEL_TOKEN:-}
       VERCEL_TEAM_ID: ${VERCEL_TEAM_ID:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -75,6 +89,8 @@ services:
       - "127.0.0.1:3000:3000"
     depends_on:
       web:
+        condition: service_started
+      image-editor:
         condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/auth/status').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

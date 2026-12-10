@@ -97,7 +97,7 @@ prepare_orbit_data() {
 }
 
 wait_for_app() {
-  local attempt pdf_status orbit_status api_healthy
+  local attempt pdf_status orbit_status api_healthy editor_healthy
   local compose_file="$APP_DIR/pdf-studio/compose.yaml"
   local compose_args=(--env-file "$APP_DIR/pdf-studio/.env" -f "$compose_file")
   log "Vérification d'Orbit et de l'API PDF Studio (délai maximal : 6 min)."
@@ -110,23 +110,30 @@ wait_for_app() {
       >/dev/null 2>&1; then
       api_healthy=1
     fi
+    editor_healthy=0
+    if docker compose "${compose_args[@]}" \
+      exec -T image-editor node -e 'fetch("http://127.0.0.1:4173/healthz").then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))' \
+      >/dev/null 2>&1; then
+      editor_healthy=1
+    fi
 
     if [[ "$orbit_status" == "200" ]] &&
       [[ "$pdf_status" == "401" || "$pdf_status" =~ ^[23][0-9][0-9]$ ]] &&
-      [[ "$api_healthy" == "1" ]]; then
-      log "Vérifications réussies : Orbit HTTP $orbit_status, PDF HTTP $pdf_status, API saine."
+      [[ "$api_healthy" == "1" ]] &&
+      [[ "$editor_healthy" == "1" ]]; then
+      log "Vérifications réussies : Orbit HTTP $orbit_status, PDF HTTP $pdf_status, API et éditeur image sains."
       return 0
     fi
 
     if (( attempt % 15 == 0 )); then
-      log "Toujours en attente (essai $attempt/180) : Orbit HTTP ${orbit_status:-aucune réponse}, PDF HTTP ${pdf_status:-aucune réponse}, API $([[ "$api_healthy" == "1" ]] && printf saine || printf indisponible)."
+      log "Toujours en attente (essai $attempt/180) : Orbit HTTP ${orbit_status:-aucune réponse}, PDF HTTP ${pdf_status:-aucune réponse}, API $([[ "$api_healthy" == "1" ]] && printf saine || printf indisponible), éditeur image $([[ "$editor_healthy" == "1" ]] && printf sain || printf indisponible)."
     fi
     sleep 2
   done
   log "Vérification expirée. État Compose :" >&2
   docker compose "${compose_args[@]}" ps >&2 || true
   log "Derniers journaux des services :" >&2
-  docker compose "${compose_args[@]}" logs --timestamps --tail=80 api web orbit >&2 || true
+  docker compose "${compose_args[@]}" logs --timestamps --tail=80 api web image-editor orbit >&2 || true
   fail "Orbit ou PDF Studio ne répond pas après six minutes; consulte les journaux ci-dessus."
 }
 
@@ -238,7 +245,7 @@ deploy_update() {
     fi
     log "Derniers journaux Docker Compose :" >&2
     if ! docker compose --env-file "$APP_DIR/pdf-studio/.env" \
-      -f "$APP_DIR/pdf-studio/compose.yaml" logs --tail=80 orbit api web; then
+      -f "$APP_DIR/pdf-studio/compose.yaml" logs --tail=80 orbit api web image-editor; then
       log "Impossible de récupérer les journaux Compose." >&2
     fi
     fail "le redémarrage a échoué; le message ci-dessus indique la cause."

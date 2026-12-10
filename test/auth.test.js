@@ -68,6 +68,9 @@ test("Google auth protects the app and creates a PKCE login request", async () =
   const pdf = await fetch(`${baseUrl}/pdf/`);
   assert.equal(pdf.status, 401);
 
+  const imageEditor = await fetch(`${baseUrl}/image-editor/`);
+  assert.equal(imageEditor.status, 401);
+
   const loginPage = await fetch(`${baseUrl}/login`);
   assert.equal(loginPage.status, 200);
   assert.match(await loginPage.text(), /Continuer avec Google/);

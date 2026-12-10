@@ -93,6 +93,7 @@ button { cursor: pointer; }
 .app-icon::before, .app-icon::after { position: absolute; top: 5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; content: ""; }
 .app-icon::before { left: 3px; }.app-icon::after { right: 3px; }
 .pdf-icon { display: grid; width: 16px; height: 16px; place-items: center; border: 1.5px solid currentColor; border-radius: 3px; font-size: 9px; font-weight: 800; line-height: 1; }
+.image-icon { display: grid; place-items: center; color: #ed6a4e; font-size: 14px; }
 .pdf-local-label { min-width: 0; height: auto; margin-left: auto; background: transparent; color: #a4a6b4; font-size: 8px; letter-spacing: .5px; }
 .nav-count { display: grid; min-width: 20px; height: 20px; place-items: center; margin-left: auto; border-radius: 6px; background: #fff; color: #85879a; font-size: 10px; }
 .sidebar-bottom { margin-top: auto; }

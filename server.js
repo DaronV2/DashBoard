@@ -48,6 +48,7 @@ const MAX_REDIRECTS = 4;
 const VERCEL_TOKEN = process.env.VERCEL_TOKEN || "";
 const VERCEL_TEAM_ID = process.env.VERCEL_TEAM_ID || "";
 const PDF_STUDIO_ORIGIN = process.env.PDF_STUDIO_ORIGIN || "http://127.0.0.1:3001";
+const IMAGE_EDITOR_ORIGIN = process.env.IMAGE_EDITOR_ORIGIN || "http://127.0.0.1:4173";
 const GOOGLE_AUTH_KEYS = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_ALLOWED_EMAILS"];
 const GOOGLE_AUTH_ENABLED = process.env.NODE_ENV === "production" ||
   GOOGLE_AUTH_KEYS.some((key) => Boolean(process.env[key]));
@@ -308,6 +309,38 @@ function proxyPdfStudio(request, response, url) {
   upstreamRequest.on("error", () => {
     if (!response.headersSent) {
       sendJson(response, 502, { error: "PDF Studio est indisponible. Démarre la stack PDF avec npm run pdf." });
+    } else {
+      response.destroy();
+    }
+  });
+  request.pipe(upstreamRequest);
+}
+
+function proxyImageEditor(request, response, url) {
+  const origin = new URL(IMAGE_EDITOR_ORIGIN);
+  const editorPath = url.pathname.replace(/^\/image-editor(?:\/|$)/, "");
+  const upstreamUrl = new URL(`/${editorPath}${url.search}`, origin);
+  const transport = origin.protocol === "https:" ? https : http;
+  const upstreamRequest = transport.request(upstreamUrl, {
+    method: request.method,
+    headers: {
+      ...request.headers,
+      host: origin.host,
+      "x-forwarded-host": request.headers.host || origin.host,
+      "x-forwarded-proto": "http",
+    },
+  }, (upstreamResponse) => {
+    response.writeHead(upstreamResponse.statusCode || 502, {
+      ...upstreamResponse.headers,
+      ...(GOOGLE_AUTH_ENABLED ? { "Cache-Control": "no-store" } : {}),
+    });
+    upstreamResponse.pipe(response);
+  });
+
+  upstreamRequest.setTimeout(30000, () => upstreamRequest.destroy(new Error("L’éditeur d’images ne répond pas.")));
+  upstreamRequest.on("error", () => {
+    if (!response.headersSent) {
+      sendJson(response, 502, { error: "L’éditeur d’images est indisponible." });
     } else {
       response.destroy();
     }
@@ -763,7 +796,8 @@ const server = http.createServer(async (request, response) => {
     } else if (GOOGLE_AUTH_ENABLED && url.pathname === "/login" && user) {
       redirect(response, "/");
     } else if (GOOGLE_AUTH_ENABLED && !user) {
-      if (url.pathname.startsWith("/api/") || url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
+      if (url.pathname.startsWith("/api/") || url.pathname === "/pdf" || url.pathname.startsWith("/pdf/") ||
+          url.pathname === "/image-editor" || url.pathname.startsWith("/image-editor/")) {
         return sendJson(response, 401, { error: "Connexion requise." });
       }
       if (url.pathname === "/login" || url.pathname === "/login.css" || url.pathname === "/login.js") {
@@ -782,6 +816,8 @@ const server = http.createServer(async (request, response) => {
       }
       if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
         proxyPdfStudio(request, response, url);
+      } else if (url.pathname === "/image-editor" || url.pathname.startsWith("/image-editor/")) {
+        proxyImageEditor(request, response, url);
       } else if (url.pathname.startsWith("/api/")) {
         await handleApi(request, response, url, user);
       } else {
@@ -789,6 +825,8 @@ const server = http.createServer(async (request, response) => {
       }
     } else if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/")) {
       proxyPdfStudio(request, response, url);
+    } else if (url.pathname === "/image-editor" || url.pathname.startsWith("/image-editor/")) {
+      proxyImageEditor(request, response, url);
     } else if (url.pathname.startsWith("/api/")) {
       await handleApi(request, response, url, user);
     } else {
