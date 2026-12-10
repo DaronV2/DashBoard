@@ -41,6 +41,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "127.0.0.1";
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const PUBLIC_DIR = path.join(__dirname, "public");
+const DIST_DIR = path.join(__dirname, "dist");
 const MAX_APPS = 100;
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_FAVICON_BYTES = 128 * 1024;
@@ -754,21 +755,36 @@ function serveStatic(response, pathname, user) {
   }
 
   const files = {
-    "/login": ["login.html", "text/html; charset=utf-8"],
-    "/login.html": ["login.html", "text/html; charset=utf-8"],
+    "/": ["index.html", "text/html; charset=utf-8", DIST_DIR],
+    "/index.html": ["index.html", "text/html; charset=utf-8", DIST_DIR],
+    "/login": ["index.html", "text/html; charset=utf-8", DIST_DIR],
+    "/login.html": ["index.html", "text/html; charset=utf-8", DIST_DIR],
     "/login.css": ["login.css", "text/css; charset=utf-8"],
-    "/login.js": ["login.js", "text/javascript; charset=utf-8"],
-    "/": ["index.html", "text/html; charset=utf-8"],
-    "/index.html": ["index.html", "text/html; charset=utf-8"],
     "/styles.css": ["styles.css", "text/css; charset=utf-8"],
     "/dot-art.png": ["dot-art.png", "image/png"],
-    "/app.js": ["app.js", "text/javascript; charset=utf-8"],
     "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json; charset=utf-8"],
     "/sw.js": ["sw.js", "text/javascript; charset=utf-8"],
     "/icons/icon-192.png": ["icons/icon-192.png", "image/png"],
     "/icons/icon-512.png": ["icons/icon-512.png", "image/png"],
     "/icons/apple-touch-icon.png": ["icons/apple-touch-icon.png", "image/png"],
   };
+  const assetMatch = pathname.match(/^\/assets\/([A-Za-z0-9._-]+\.(?:js|css))$/);
+  if (assetMatch) {
+    const assetName = assetMatch[1];
+    const filePath = path.join(DIST_DIR, "assets", assetName);
+    if (!fs.existsSync(filePath)) {
+      response.writeHead(404);
+      return response.end("Introuvable");
+    }
+    response.writeHead(200, {
+      "Content-Type": assetName.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+      "Cache-Control": GOOGLE_AUTH_ENABLED ? "no-store" : "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      "Referrer-Policy": "no-referrer",
+    });
+    return fs.createReadStream(filePath).pipe(response);
+  }
   const file = files[pathname];
   if (!file) {
     response.writeHead(404);
@@ -784,7 +800,12 @@ function serveStatic(response, pathname, user) {
     "Referrer-Policy": "no-referrer",
     ...(pathname === "/sw.js" ? { "Service-Worker-Allowed": "/" } : {}),
   });
-  fs.createReadStream(path.join(PUBLIC_DIR, file[0])).pipe(response);
+  const filePath = path.join(file[2] || PUBLIC_DIR, file[0]);
+  if (!fs.existsSync(filePath)) {
+    response.writeHead(503, { "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" });
+    return response.end("Interface Orbit indisponible : exécute npm run build.");
+  }
+  fs.createReadStream(filePath).pipe(response);
 }
 
 const server = http.createServer(async (request, response) => {
@@ -800,7 +821,8 @@ const server = http.createServer(async (request, response) => {
           url.pathname === "/image-editor" || url.pathname.startsWith("/image-editor/")) {
         return sendJson(response, 401, { error: "Connexion requise." });
       }
-      if (url.pathname === "/login" || url.pathname === "/login.css" || url.pathname === "/login.js") {
+      if (url.pathname === "/login" || url.pathname === "/login.css" || url.pathname === "/styles.css" ||
+          url.pathname === "/manifest.webmanifest" || url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
         return serveStatic(response, url.pathname);
       }
       return redirect(response, "/login");

@@ -36,7 +36,8 @@ function createTestPng(): Buffer {
 
 test("imports an image, applies an edit, undoes it, and exports PNG", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Atelier image" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Éditeur image" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Navigation principale" }).getByText("Éditeur image")).toBeVisible();
   await page.getByLabel("Fichier image à importer").setInputFiles({
     name: "pixel.png",
     mimeType: "image/png",

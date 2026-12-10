@@ -73,7 +73,18 @@ test("Google auth protects the app and creates a PKCE login request", async () =
 
   const loginPage = await fetch(`${baseUrl}/login`);
   assert.equal(loginPage.status, 200);
-  assert.match(await loginPage.text(), /Continuer avec Google/);
+  const loginHtml = await loginPage.text();
+  assert.match(loginHtml, /id="root"/);
+  const bundlePath = loginHtml.match(/src="([^"]+\.js)"/)?.[1];
+  assert.ok(bundlePath, "Le bundle React de l'interface doit être chargé.");
+  const bundle = await fetch(new URL(bundlePath, baseUrl));
+  assert.equal(bundle.status, 200);
+  assert.match(bundle.headers.get("content-type"), /javascript/);
+  assert.match(await bundle.text(), /Continuer avec Google/);
+  assert.equal((await fetch(`${baseUrl}/login.css`)).status, 200);
+  assert.match((await fetch(`${baseUrl}/styles.css`)).headers.get("content-type"), /text\/css/);
+  assert.equal((await fetch(`${baseUrl}/icons/icon-192.png`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}/app.js`, { redirect: "manual" })).status, 303);
 
   const status = await fetch(`${baseUrl}/auth/status`).then((response) => response.json());
   assert.deepEqual(status, { enabled: true, configured: true, user: null });

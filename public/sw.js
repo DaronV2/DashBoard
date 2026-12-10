@@ -1,17 +1,15 @@
-const CACHE_NAME = "orbit-shell-v4";
+const CACHE_NAME = "orbit-shell-v5";
 const APP_SHELL = [
   "/",
   "/index.html",
   "/styles.css",
   "/dot-art.png",
-  "/app.js",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
 ];
 const REVALIDATE_PATHS = new Set([
-  "/app.js",
   "/styles.css",
   "/manifest.webmanifest",
   "/sw.js",
@@ -39,6 +37,7 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.pathname === "/login" || url.pathname === "/login.html" || url.pathname.startsWith("/auth/")) return;
 
   if (url.pathname === "/pdf" || url.pathname.startsWith("/pdf/") ||
       url.pathname === "/image-editor" || url.pathname.startsWith("/image-editor/")) {
@@ -53,6 +52,19 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/favicons/")) {
     event.respondWith(fetch(request, { cache: "no-store" }));
+    return;
+  }
+
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(
+      caches.match(request).then((cached) => cached || fetch(request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })),
+    );
     return;
   }
 

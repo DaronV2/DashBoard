@@ -7,3 +7,8 @@ deploy/
 test/
 README.md
 *.md
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+image-editor/test-results/

@@ -1,11 +1,13 @@
 import {
   ArrowDownToLine,
-  ArrowLeft,
   FlipHorizontal2,
   FlipVertical2,
+  FileImage,
+  Grid2X2,
   ImagePlus,
   RotateCcw,
   RotateCw,
+  FileText,
   Undo2,
   Redo2,
   WandSparkles,
@@ -93,8 +95,32 @@ function App() {
   const [message, setMessage] = useState("Importe une image pour commencer. Elle reste dans ce navigateur.");
   const [messageKind, setMessageKind] = useState<"info" | "success" | "error">("info");
   const [exporting, setExporting] = useState(false);
+  const [profile, setProfile] = useState({ name: "Espace local", email: "Administrateur" });
   const edit = history.present;
   const outputSize = image ? outputDimensions(image.width, image.height, edit.rotation) : null;
+
+  useEffect(() => {
+    let active = true;
+    fetch("/auth/status", { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("État de session indisponible.");
+        if (!response.headers.get("content-type")?.includes("application/json")) return null;
+        return response.json();
+      })
+      .then((status: { user?: { name?: string; email?: string } | null } | null) => {
+        if (!active || !status?.user) return;
+        const name = status.user.name?.trim();
+        const email = status.user.email?.trim();
+        setProfile({
+          name: name || email || "Compte Google",
+          email: email || "Compte connecté",
+        });
+      })
+      .catch((error: unknown) => {
+        if (active) console.error("Impossible de charger le profil Orbit :", error);
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!image || !canvasRef.current) return;
@@ -203,15 +229,57 @@ function App() {
   };
 
   return (
-    <main className="editor-app">
-      <header className="editor-header">
-        <a className="back-link" href="/" aria-label="Retour au tableau de bord Orbit">
-          <ArrowLeft size={17} aria-hidden="true" />
-          <span>Orbit</span>
+    <div className="editor-shell">
+      <aside className="orbit-sidebar">
+        <a className="orbit-brand" href="/" aria-label="Orbit, accueil">
+          <span className="orbit-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+          <span>orbit<span className="orbit-brand-period">.</span></span>
         </a>
-        <div className="brand-title"><span className="brand-glyph"><WandSparkles size={18} /></span><div><h1>Atelier image</h1><p>Éditeur local et privé</p></div></div>
-        <span className="privacy-badge">● Traitement local</span>
-      </header>
+        <p className="orbit-workspace-label">ESPACE DE TRAVAIL</p>
+        <a className="orbit-workspace-switch" href="/" aria-label="Retour à l’espace Orbit">
+          <span className="orbit-workspace-avatar">{profile.name.slice(0, 1).toLocaleUpperCase("fr")}</span>
+          <span className="orbit-workspace-copy"><strong>Mon espace</strong><small>Plan personnel</small></span>
+          <span className="orbit-chevron" aria-hidden="true">⌄</span>
+        </a>
+        <nav className="orbit-navigation" aria-label="Navigation principale">
+          <a className="orbit-nav-link" href="/#overview"><Grid2X2 size={16} aria-hidden="true" />Vue d’ensemble</a>
+          <a className="orbit-nav-link" href="/#applications"><FileImage size={16} aria-hidden="true" />Applications</a>
+          <a className="orbit-nav-link" href="/pdf" title="Ouvrir PDF Studio"><FileText size={16} aria-hidden="true" />PDF Studio<span className="orbit-nav-tag">LOCAL</span></a>
+          <a className="orbit-nav-link active" href="/image-editor/" aria-current="page"><WandSparkles size={16} aria-hidden="true" />Éditeur image</a>
+        </nav>
+        <div className="orbit-sidebar-bottom">
+          <div className="orbit-help-card">
+            <span className="orbit-help-star" aria-hidden="true">✦</span>
+            <strong>Atelier privé</strong>
+            <p>Tes images sont traitées localement dans ce navigateur.</p>
+            <span className="orbit-help-label">AUCUN ENVOI DE FICHIER</span>
+          </div>
+          <div className="orbit-user-profile">
+            <span className="orbit-profile-avatar">{profile.name.slice(0, 1).toLocaleUpperCase("fr")}</span>
+            <span className="orbit-profile-copy"><strong>{profile.name}</strong><small>{profile.email}</small></span>
+            <a className="orbit-logout-link" href="/auth/logout" aria-label="Se déconnecter" title="Se déconnecter">↪</a>
+          </div>
+        </div>
+      </aside>
+
+      <main className="editor-main">
+        <header className="orbit-topbar">
+          <div className="orbit-breadcrumbs"><a href="/">Espace de travail</a><span>/</span><strong>Éditeur image</strong></div>
+          <div className="orbit-topbar-actions">
+            <span className="orbit-live"><i />Traitement local</span>
+            <span className="orbit-topbar-avatar">{profile.name.slice(0, 1).toLocaleUpperCase("fr")}</span>
+          </div>
+        </header>
+
+        <section className="editor-content">
+          <div className="editor-page-heading">
+            <div>
+              <p className="editor-eyebrow"><span /> TON ATELIER CRÉATIF</p>
+              <h1>Éditeur <span>image</span></h1>
+              <p className="editor-subtitle">Importe, transforme et exporte — tes fichiers restent sur ton appareil.</p>
+            </div>
+            <span className="editor-privacy-badge"><i /> PRIVÉ PAR CONCEPTION</span>
+          </div>
 
       <section className="editor-toolbar" aria-label="Outils d’édition">
         <div className="tool-group">
@@ -292,7 +360,9 @@ function App() {
         </div>
         <span className="privacy-note">Les images restent dans la mémoire de cet onglet.</span>
       </footer>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }
 

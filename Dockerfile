@@ -1,3 +1,13 @@
+FROM node:24-alpine AS build
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json vite.config.ts ./
+COPY orbit-ui ./orbit-ui
+RUN npm run build
+
 FROM node:24-alpine
 
 WORKDIR /app
@@ -5,6 +15,7 @@ WORKDIR /app
 COPY --chown=node:node server.js ./
 COPY --chown=node:node account-apps.js ./
 COPY --chown=node:node public ./public
+COPY --from=build --chown=node:node /app/dist ./dist
 
 USER node
 

@@ -4,13 +4,27 @@ Dashboard personnel pour regrouper des applications web et surveiller leur dispo
 
 ## Démarrer
 
-Prérequis : Node.js 18 ou plus récent et Docker Compose v2.
+Prérequis : Node.js 20.19 ou plus récent et Docker Compose v2.
 
 ```powershell
 npm start
 ```
 
 Cette commande construit et démarre toute la stack Docker Compose : Orbit, PDF Studio et PostgreSQL. Ouvre [http://127.0.0.1:3000](http://127.0.0.1:3000). En production, les applications et leurs favicons sont séparés par compte Google dans `data/accounts/`; sans authentification, Orbit utilise `data/apps.json`. Les documents PDF sont enregistrés dans `pdf-studio/data/`.
+
+Orbit est une interface React + TypeScript servie par le serveur Node existant. PDF Studio utilise déjà React/Next.js, et l’éditeur image utilise React + TypeScript + Canvas; les API et services Python/Node restent séparés de leurs interfaces.
+
+Pour développer l’interface Orbit avec Vite, ouvre deux terminaux :
+
+```bash
+# Terminal 1 : API et serveur Orbit sur le port 3000
+node server.js
+
+# Terminal 2 : interface React avec rechargement à chaud sur le port 5173
+npm run dev
+```
+
+Le serveur Vite relaie les routes d’API vers Orbit. `npm run build` compile le bundle React servi en production. `npm test` lance d’abord ce build, puis les tests du serveur.
 
 Ajoute l'URL publique de chaque application (par exemple une URL `*.vercel.app`). Orbit récupère sa favicon depuis `/favicon.ico` et l'enregistre localement avec les données de l'application ; si aucune favicon compatible n'est disponible, le tableau de bord affiche une initiale. Orbit vérifie le chemin indiqué toutes les minutes et affiche le code HTTP et le temps de réponse. Une réponse HTTP 4xx/5xx est signalée comme une erreur, tandis qu'une absence de réponse est signalée hors ligne. Pour lire aussi le dernier statut de déploiement Vercel, configure un jeton API sur le serveur puis ajoute l'identifiant ou le nom du projet dans la fiche de l'application.
 
