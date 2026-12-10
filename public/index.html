@@ -18,6 +18,7 @@
   </head>
   <body>
     <div class="app-shell">
+      <img class="dot-art-background" src="/dot-art.png" alt="" aria-hidden="true">
       <aside class="sidebar">
         <a class="brand" href="/" aria-label="Orbit, accueil">
           <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
@@ -57,6 +58,9 @@
           <div class="breadcrumbs"><span>Espace de travail</span><span class="crumb-separator">/</span><strong>Vue d'ensemble</strong></div>
           <div class="topbar-actions">
             <div class="live-indicator"><span class="live-dot"></span>Surveillance active</div>
+            <button class="icon-button dot-art-toggle" id="dot-art-toggle" type="button" aria-label="Masquer le dot art" aria-pressed="true" title="Masquer le dot art">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>
+            </button>
             <button class="icon-button" id="refresh-button" type="button" aria-label="Actualiser les statuts" title="Actualiser les statuts">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"></path><path d="M5.7 9a7 7 0 0 1 11.6-2L20 12M4 12l2.7 5a7 7 0 0 0 11.6-2"></path></svg>
             </button>

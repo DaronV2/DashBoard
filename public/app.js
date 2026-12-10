@@ -6,6 +6,8 @@ const form = document.querySelector("#app-form");
 const formError = document.querySelector("#form-error");
 const toast = document.querySelector("#toast");
 const refreshButton = document.querySelector("#refresh-button");
+const dotArt = document.querySelector(".dot-art-background");
+const dotArtToggle = document.querySelector("#dot-art-toggle");
 const searchInput = document.querySelector("#search-input");
 const sortButton = document.querySelector("#sort-button");
 const appsById = new Map();
@@ -13,6 +15,15 @@ let applications = [];
 let sortAscending = true;
 let toastTimeout;
 let editingAppId = null;
+
+dotArtToggle.addEventListener("click", () => {
+  const isVisible = dotArtToggle.getAttribute("aria-pressed") === "true";
+  dotArt.classList.toggle("is-hidden", isVisible);
+  dotArtToggle.setAttribute("aria-pressed", String(!isVisible));
+  const label = `${isVisible ? "Afficher" : "Masquer"} le dot art`;
+  dotArtToggle.setAttribute("aria-label", label);
+  dotArtToggle.title = label;
+});
 
 async function api(path, options = {}) {
   const response = await fetch(path, {

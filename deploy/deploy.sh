@@ -8,8 +8,12 @@ SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}"
 SUDOERS_FILE=/etc/sudoers.d/orbit-deploy
 ORBIT_DATA_DIR=/var/lib/orbit/data
 
+log() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S%z')" "$*"
+}
+
 fail() {
-  printf 'Erreur : %s\n' "$1" >&2
+  log "ERREUR : $1" >&2
   exit 1
 }
 
@@ -93,22 +97,36 @@ prepare_orbit_data() {
 }
 
 wait_for_app() {
-  local attempt
+  local attempt pdf_status orbit_status api_healthy
   local compose_file="$APP_DIR/pdf-studio/compose.yaml"
   local compose_args=(--env-file "$APP_DIR/pdf-studio/.env" -f "$compose_file")
-  printf 'Attente d’Orbit et de l’API PDF Studio…\n'
+  log "Vérification d'Orbit et de l'API PDF Studio (délai maximal : 6 min)."
   for attempt in {1..180}; do
-    if curl --fail --silent --max-time 4 http://127.0.0.1:3000/auth/status >/dev/null &&
-      curl --fail --silent --max-time 4 http://127.0.0.1:3000/pdf >/dev/null &&
-      docker compose "${compose_args[@]}" \
-        exec -T api python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3)' \
-        >/dev/null 2>&1; then
+    orbit_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 4 http://127.0.0.1:3000/auth/status || true)"
+    pdf_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 4 http://127.0.0.1:3000/pdf || true)"
+    api_healthy=0
+    if docker compose "${compose_args[@]}" \
+      exec -T api python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=3)' \
+      >/dev/null 2>&1; then
+      api_healthy=1
+    fi
+
+    if [[ "$orbit_status" == "200" ]] &&
+      [[ "$pdf_status" == "401" || "$pdf_status" =~ ^[23][0-9][0-9]$ ]] &&
+      [[ "$api_healthy" == "1" ]]; then
+      log "Vérifications réussies : Orbit HTTP $orbit_status, PDF HTTP $pdf_status, API saine."
       return 0
+    fi
+
+    if (( attempt % 15 == 0 )); then
+      log "Toujours en attente (essai $attempt/180) : Orbit HTTP ${orbit_status:-aucune réponse}, PDF HTTP ${pdf_status:-aucune réponse}, API $([[ "$api_healthy" == "1" ]] && printf saine || printf indisponible)."
     fi
     sleep 2
   done
+  log "Vérification expirée. État Compose :" >&2
   docker compose "${compose_args[@]}" ps >&2 || true
-  docker compose "${compose_args[@]}" logs --tail=80 api web orbit >&2 || true
+  log "Derniers journaux des services :" >&2
+  docker compose "${compose_args[@]}" logs --timestamps --tail=80 api web orbit >&2 || true
   fail "Orbit ou PDF Studio ne répond pas après six minutes; consulte les journaux ci-dessus."
 }
 
@@ -194,12 +212,14 @@ EOF
 }
 
 deploy_update() {
+  log "Démarrage du déploiement."
   [[ "$EUID" -ne 0 ]] || fail "lance deploy comme $APP_USER, pas comme root."
   [[ "$(id -un)" == "$APP_USER" ]] || fail "connecte-toi comme $APP_USER pour déployer."
   check_checkout
-  for command_name in git sudo systemctl curl; do
+  for command_name in date docker git sudo systemctl curl; do
     command -v "$command_name" >/dev/null 2>&1 || fail "commande requise introuvable: $command_name."
   done
+  docker info >/dev/null 2>&1 || fail "impossible d'accéder au socket Docker; vérifie le groupe docker puis reconnecte ta session."
   git -C "$APP_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "dossier non suivi par Git: $APP_DIR."
 
   if [[ -n "$(git -C "$APP_DIR" status --porcelain --untracked-files=normal)" ]]; then
@@ -207,23 +227,25 @@ deploy_update() {
     fail "le dépôt contient des changements locaux; sauvegarde-les avant de déployer."
   fi
 
-  printf 'Mise à jour du dépôt dans %s…\n' "$APP_DIR"
+  log "Récupération du dépôt dans $APP_DIR."
   git -C "$APP_DIR" pull --ff-only
+  log "Version déployée : $(git -C "$APP_DIR" log -1 --format='%h %s')."
+  log "Redémarrage de $SERVICE_NAME."
   if ! sudo -n systemctl restart "$SERVICE_NAME"; then
-    printf 'Échec du redémarrage de %s. État systemd :\n' "$SERVICE_NAME" >&2
+    log "Échec du redémarrage de $SERVICE_NAME. État systemd :" >&2
     if ! sudo -n systemctl --no-pager --full status "$SERVICE_NAME"; then
-      printf 'Impossible de récupérer le statut systemd avec la règle sudoers actuelle.\n' >&2
+      log "Impossible de récupérer le statut systemd avec la règle sudoers actuelle." >&2
     fi
-    printf 'Derniers journaux Docker Compose :\n' >&2
+    log "Derniers journaux Docker Compose :" >&2
     if ! docker compose --env-file "$APP_DIR/pdf-studio/.env" \
       -f "$APP_DIR/pdf-studio/compose.yaml" logs --tail=80 orbit api web; then
-      printf 'Impossible de récupérer les journaux Compose.\n' >&2
+      log "Impossible de récupérer les journaux Compose." >&2
     fi
     fail "le redémarrage a échoué; le message ci-dessus indique la cause."
   fi
   wait_for_app
   sudo -n systemctl --no-pager --full status "$SERVICE_NAME" || fail "sudoers doit autoriser sans mot de passe systemctl status $SERVICE_NAME."
-  printf 'Déploiement terminé.\n'
+  log "Déploiement terminé avec succès."
 }
 
 case "${1:-}" in
