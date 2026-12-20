@@ -4,12 +4,14 @@ const { createHash, randomUUID } = require("node:crypto");
 
 function createAccountApps(dataDir, ownerEmail) {
   const legacyFile = path.join(dataDir, "apps.json");
+  const legacyPlantsFile = path.join(dataDir, "plants.json");
   const legacyFaviconsDir = path.join(dataDir, "favicons");
 
   function getStorage(user) {
     if (!user?.sub) {
       return {
         file: legacyFile,
+        plantsFile: legacyPlantsFile,
         faviconsDir: legacyFaviconsDir,
       };
     }
@@ -18,6 +20,7 @@ function createAccountApps(dataDir, ownerEmail) {
     const accountsDir = path.join(dataDir, "accounts");
     const accountDir = path.join(accountsDir, accountId);
     const file = path.join(accountDir, "apps.json");
+    const plantsFile = path.join(accountDir, "plants.json");
     const faviconsDir = path.join(accountDir, "favicons");
 
     fs.mkdirSync(accountsDir, { recursive: true, mode: 0o700 });
@@ -34,7 +37,7 @@ function createAccountApps(dataDir, ownerEmail) {
     }
     if (isOwner && fs.existsSync(faviconsDir)) fs.chmodSync(faviconsDir, 0o700);
 
-    return { file, faviconsDir };
+    return { file, plantsFile, faviconsDir };
   }
 
   function load(user) {
@@ -57,7 +60,27 @@ function createAccountApps(dataDir, ownerEmail) {
     }
   }
 
-  return { getStorage, load, save };
+  function loadPlants(user) {
+    const storage = getStorage(user);
+    if (!fs.existsSync(storage.plantsFile)) return { storage, plants: [] };
+    const plants = JSON.parse(fs.readFileSync(storage.plantsFile, "utf8"));
+    if (!Array.isArray(plants)) throw new Error("Le fichier des plantes est invalide.");
+    return { storage, plants };
+  }
+
+  function savePlants(storage, plants) {
+    fs.mkdirSync(path.dirname(storage.plantsFile), { recursive: true, mode: 0o700 });
+    const temporaryFile = `${storage.plantsFile}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporaryFile, JSON.stringify(plants, null, 2), { mode: 0o600 });
+      fs.renameSync(temporaryFile, storage.plantsFile);
+    } catch (error) {
+      if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile);
+      throw error;
+    }
+  }
+
+  return { getStorage, load, save, loadPlants, savePlants };
 }
 
 module.exports = { createAccountApps };

@@ -44,6 +44,7 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const DIST_DIR = path.join(__dirname, "dist");
 const MAX_APPS = 100;
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_PLANTS_BODY_BYTES = 12_000_000;
 const MAX_FAVICON_BYTES = 128 * 1024;
 const MAX_REDIRECTS = 4;
 const VERCEL_TOKEN = process.env.VERCEL_TOKEN || "";
@@ -349,12 +350,12 @@ function proxyImageEditor(request, response, url) {
   request.pipe(upstreamRequest);
 }
 
-function readJsonBody(request) {
+function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let body = "";
     request.on("data", (chunk) => {
       body += chunk;
-      if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
+      if (Buffer.byteLength(body) > maxBytes) {
         reject(Object.assign(new Error("Requête trop volumineuse."), { status: 413 }));
         request.destroy();
       }
@@ -663,6 +664,54 @@ function validateAppInput(body) {
 async function handleApi(request, response, url, user) {
   const { storage, apps } = accountApps.load(user);
 
+  if (request.method === "GET" && url.pathname === "/api/plants") {
+    const { plants } = accountApps.loadPlants(user);
+    return sendJson(response, 200, { plants });
+  }
+
+  if (request.method === "PUT" && url.pathname === "/api/plants") {
+    const body = await readJsonBody(request, MAX_PLANTS_BODY_BYTES);
+    if (!Array.isArray(body.plants) || body.plants.length > 100) {
+      throw new Error("La liste des plantes doit contenir au maximum 100 éléments.");
+    }
+    const allowedIcons = new Set(["philodendron", "begonia", "pothos", "cactus"]);
+    const plants = body.plants.map((plant) => {
+      if (!plant || typeof plant !== "object") throw new Error("Une plante est invalide.");
+      const name = typeof plant.name === "string" ? plant.name.trim() : "";
+      if (!name || name.length > 60) throw new Error("Le nom doit contenir entre 1 et 60 caractères.");
+      if (typeof plant.id !== "string" || !/^[a-f0-9-]{36}$/i.test(plant.id)) throw new Error("Identifiant de plante invalide.");
+      if (!allowedIcons.has(plant.icon)) throw new Error("Icône de plante invalide.");
+      if (!Number.isInteger(plant.frequencyDays) || plant.frequencyDays < 1 || plant.frequencyDays > 365) {
+        throw new Error("La fréquence d’arrosage doit être comprise entre 1 et 365 jours.");
+      }
+      for (const field of ["createdAt", "nextWateringAt"]) {
+        if (typeof plant[field] !== "string" || !Number.isFinite(Date.parse(plant[field]))) {
+          throw new Error("Date d’arrosage invalide.");
+        }
+      }
+      if (plant.lastWateredAt != null && (typeof plant.lastWateredAt !== "string" || !Number.isFinite(Date.parse(plant.lastWateredAt)))) {
+        throw new Error("Date du dernier arrosage invalide.");
+      }
+      const photoDataUrl = plant.photoDataUrl || null;
+      if (photoDataUrl != null && (typeof photoDataUrl !== "string" || photoDataUrl.length > 800_000 || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(photoDataUrl))) {
+        throw new Error("La photo doit être une image JPG, PNG ou WebP valide.");
+      }
+      return {
+        id: plant.id,
+        name,
+        icon: plant.icon,
+        frequencyDays: plant.frequencyDays,
+        createdAt: plant.createdAt,
+        lastWateredAt: plant.lastWateredAt || null,
+        nextWateringAt: plant.nextWateringAt,
+        photoDataUrl,
+      };
+    });
+    const plantStorage = accountApps.getStorage(user);
+    accountApps.savePlants(plantStorage, plants);
+    return sendJson(response, 200, { plants });
+  }
+
   if (request.method === "GET" && url.pathname === "/api/apps") {
     return sendJson(response, 200, { apps, vercelConfigured: Boolean(VERCEL_TOKEN) });
   }
@@ -761,12 +810,19 @@ function serveStatic(response, pathname, user) {
     "/login.html": ["index.html", "text/html; charset=utf-8", DIST_DIR],
     "/login.css": ["login.css", "text/css; charset=utf-8"],
     "/styles.css": ["styles.css", "text/css; charset=utf-8"],
+    "/orbit-shell.css": ["orbit-shell.css", "text/css; charset=utf-8"],
+    "/orbit-sidebar.js": ["orbit-sidebar.js", "text/javascript; charset=utf-8"],
+    "/orbit-sidebar.css": ["orbit-sidebar.css", "text/css; charset=utf-8"],
     "/dot-art.png": ["dot-art.png", "image/png"],
     "/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json; charset=utf-8"],
     "/sw.js": ["sw.js", "text/javascript; charset=utf-8"],
     "/icons/icon-192.png": ["icons/icon-192.png", "image/png"],
     "/icons/icon-512.png": ["icons/icon-512.png", "image/png"],
     "/icons/apple-touch-icon.png": ["icons/apple-touch-icon.png", "image/png"],
+    "/icons/plants/philodendron.png": ["icons/plants/philodendron.png", "image/png"],
+    "/icons/plants/begonia.png": ["icons/plants/begonia.png", "image/png"],
+    "/icons/plants/pothos.png": ["icons/plants/pothos.png", "image/png"],
+    "/icons/plants/cactus.png": ["icons/plants/cactus.png", "image/png"],
   };
   const assetMatch = pathname.match(/^\/assets\/([A-Za-z0-9._-]+\.(?:js|css))$/);
   if (assetMatch) {

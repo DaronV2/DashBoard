@@ -26,6 +26,43 @@ interface MonitoredApp {
   vercel?: VercelDeployment | null;
 }
 
+interface Plant {
+  id: string;
+  name: string;
+  icon: string;
+  frequencyDays: number;
+  createdAt: string;
+  lastWateredAt: string | null;
+  nextWateringAt: string;
+  photoDataUrl: string | null;
+}
+
+const PLANT_ICONS = [
+  { id: "philodendron", label: "Philodendron", src: "/icons/plants/philodendron.png" },
+  { id: "begonia", label: "Bégonia maculata", src: "/icons/plants/begonia.png" },
+  { id: "pothos", label: "Pothos", src: "/icons/plants/pothos.png" },
+  { id: "cactus", label: "Cactus", src: "/icons/plants/cactus.png" },
+];
+
+const LEGACY_PLANT_ICONS: Record<string, string> = {
+  monstera: "philodendron",
+  thai: "philodendron",
+  bonsai: "philodendron",
+  flower: "begonia",
+  hanging: "pothos",
+  succulent: "cactus",
+};
+
+function normalizePlantIcon(icon: string): string {
+  if (PLANT_ICONS.some(({ id }) => id === icon)) return icon;
+  return LEGACY_PLANT_ICONS[icon] ?? PLANT_ICONS[0].id;
+}
+
+function PlantIcon({ name, size = 28 }: { name: string; size?: number }) {
+  const icon = PLANT_ICONS.find(({ id }) => id === normalizePlantIcon(name)) ?? PLANT_ICONS[0];
+  return <img className="plant-icon-image" src={icon.src} alt="" aria-hidden="true" width={size} height={size} />;
+}
+
 interface User {
   name: string;
   email: string;
@@ -86,6 +123,30 @@ function friendlyHost(value: string): string {
     return new URL(value).hostname.replace(/^www\./, "");
   } catch {
     return value;
+  }
+}
+
+function formatPlantDate(value: string): string {
+  return new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" }).format(new Date(value));
+}
+
+async function preparePlantPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new Error("Choisis un fichier image.");
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Impossible de préparer cette photo.");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    let dataUrl = canvas.toDataURL("image/jpeg", 0.68);
+    if (dataUrl.length > 750_000) dataUrl = canvas.toDataURL("image/jpeg", 0.48);
+    if (dataUrl.length > 800_000) throw new Error("Cette photo est trop volumineuse. Choisis une image plus petite.");
+    return dataUrl;
+  } finally {
+    bitmap.close();
   }
 }
 
@@ -243,6 +304,7 @@ function AppCard({ app, onConfigure, onDelete }: {
 
 function Dashboard() {
   const [applications, setApplications] = useState<MonitoredApp[]>([]);
+  const [plants, setPlants] = useState<Plant[]>([]);
   const [profile, setProfile] = useState<User>({ name: "Espace local", email: "Administrateur" });
   const [authenticated, setAuthenticated] = useState(false);
   const [query, setQuery] = useState("");
@@ -259,7 +321,17 @@ function Dashboard() {
   const [url, setUrl] = useState("");
   const [healthPath, setHealthPath] = useState("/");
   const [vercelProjectId, setVercelProjectId] = useState("");
+  const [plantDialogOpen, setPlantDialogOpen] = useState(false);
+  const [plantName, setPlantName] = useState("");
+  const [plantIcon, setPlantIcon] = useState(PLANT_ICONS[0].id);
+  const [wateringFrequency, setWateringFrequency] = useState("7");
+  const [plantPhoto, setPlantPhoto] = useState<string | null>(null);
+  const [plantPhotoName, setPlantPhotoName] = useState("");
+  const [plantSaving, setPlantSaving] = useState(false);
+  const [plantError, setPlantError] = useState("");
+  const [visiblePlantPhotos, setVisiblePlantPhotos] = useState<Record<string, boolean>>({});
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const plantDialogRef = useRef<HTMLDialogElement>(null);
   const checkingRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -305,6 +377,12 @@ function Dashboard() {
       setVercelConfigured(data.vercelConfigured);
       setAppList(data.apps);
       void checkApps();
+      const { data: plantData } = await api<{ plants: Plant[] }>("/api/plants");
+      if (!active) return;
+      setPlants(plantData.plants.map((plant) => ({
+        ...plant,
+        icon: normalizePlantIcon(plant.icon),
+      })));
     };
     void load().catch((error: unknown) => {
       if (active) showToast(`Impossible de charger les applications : ${error instanceof Error ? error.message : "erreur inconnue"}`);
@@ -331,6 +409,13 @@ function Dashboard() {
     if (dialogOpen && !dialog.open) dialog.showModal();
     if (!dialogOpen && dialog.open) dialog.close();
   }, [dialogOpen]);
+
+  useEffect(() => {
+    const dialog = plantDialogRef.current;
+    if (!dialog) return;
+    if (plantDialogOpen && !dialog.open) dialog.showModal();
+    if (!plantDialogOpen && dialog.open) dialog.close();
+  }, [plantDialogOpen]);
 
   useEffect(() => {
     if (!dialogOpen) return;
@@ -404,43 +489,86 @@ function Dashboard() {
     }
   };
 
+  const savePlants = async (nextPlants: Plant[]) => {
+    const { data } = await api<{ plants: Plant[] }>("/api/plants", {
+      method: "PUT",
+      body: JSON.stringify({ plants: nextPlants }),
+    });
+    setPlants(data.plants);
+  };
+
+  const addPlant = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const frequencyDays = Number(wateringFrequency);
+    if (!Number.isInteger(frequencyDays) || frequencyDays < 1 || frequencyDays > 365) {
+      setPlantError("Choisis une fréquence entre 1 et 365 jours.");
+      return;
+    }
+    setPlantSaving(true);
+    setPlantError("");
+    const now = new Date();
+    const nextWatering = new Date(now);
+    nextWatering.setDate(nextWatering.getDate() + frequencyDays);
+    const plant: Plant = {
+      id: crypto.randomUUID(),
+      name: plantName.trim(),
+      icon: plantIcon,
+      frequencyDays,
+      createdAt: now.toISOString(),
+      lastWateredAt: null,
+      nextWateringAt: nextWatering.toISOString(),
+      photoDataUrl: plantPhoto,
+    };
+    try {
+      await savePlants([...plants, plant]);
+      setPlantDialogOpen(false);
+      setPlantName("");
+      setPlantIcon(PLANT_ICONS[0].id);
+      setWateringFrequency("7");
+      setPlantPhoto(null);
+      setPlantPhotoName("");
+      showToast(`${plant.name} a rejoint ton jardin.`);
+    } catch (error) {
+      setPlantError(error instanceof Error ? error.message : "Impossible d’enregistrer cette plante.");
+    } finally {
+      setPlantSaving(false);
+    }
+  };
+
+  const waterPlant = async (plant: Plant) => {
+    const wateredAt = new Date();
+    const nextWatering = new Date(wateredAt);
+    nextWatering.setDate(nextWatering.getDate() + plant.frequencyDays);
+    try {
+      await savePlants(plants.map((item) => item.id === plant.id
+        ? { ...item, lastWateredAt: wateredAt.toISOString(), nextWateringAt: nextWatering.toISOString() }
+        : item));
+      showToast(`${plant.name} a été arrosée.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Impossible d’enregistrer l’arrosage.");
+    }
+  };
+
+  const deletePlant = async (plant: Plant) => {
+    if (!window.confirm(`Supprimer ${plant.name} de ton jardin ?`)) return;
+    try {
+      await savePlants(plants.filter((item) => item.id !== plant.id));
+      showToast(`${plant.name} a été supprimée.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Impossible de supprimer cette plante.");
+    }
+  };
+
   const toggleDotArt = () => setDotArtVisible((visible) => !visible);
 
   return (
     <>
       <div className={`app-shell${vercelConfigured ? " vercel-configured" : ""}`}>
         {dotArtVisible && <img className="dot-art-background" src="/dot-art.png" alt="" aria-hidden="true" />}
-        <aside className="sidebar">
-          <Brand />
-          <div className="workspace-label">ESPACE DE TRAVAIL</div>
-          <button className="workspace-switch" type="button" aria-label="Espace personnel">
-            <span className="workspace-avatar">{initial}</span>
-            <span className="workspace-copy"><strong>Mon espace</strong><small>Plan personnel</small></span>
-            <span className="chevron">⌄</span>
-          </button>
-          <nav className="navigation" aria-label="Navigation principale">
-            <a className="nav-link active" href="#overview" aria-current="page"><span className="nav-icon grid-icon" aria-hidden="true" />Vue d'ensemble</a>
-            <a className="nav-link" href="#applications"><span className="nav-icon app-icon" aria-hidden="true" />Applications<span className="nav-count">{applications.length}</span></a>
-            <a className="nav-link pdf-studio-link" href="/pdf" title="Ouvrir PDF Studio dans Orbit"><span className="nav-icon pdf-icon" aria-hidden="true">P</span>PDF Studio<span className="nav-count pdf-local-label">LOCAL</span></a>
-            <a className="nav-link image-editor-link" href="/image-editor/" title="Ouvrir l’éditeur d’images"><span className="nav-icon image-icon" aria-hidden="true">✦</span>Éditeur image</a>
-          </nav>
-          <div className="sidebar-bottom">
-            <div className="help-card">
-              <div className="help-orbit" aria-hidden="true">✦</div>
-              <strong>Tout est en orbite ?</strong>
-              <p>Gardez un œil sur la disponibilité de vos applications, au même endroit.</p>
-              <a href="#applications">Découvrir le tableau <span aria-hidden="true">↗</span></a>
-            </div>
-            <div className="user-profile">
-              <div className="profile-avatar">{initial}</div>
-              <div className="profile-copy"><strong>{profile.name}</strong><small>{profile.email}</small></div>
-              {authenticated && <a className="more-button logout-link" href="/auth/logout" aria-label="Se déconnecter" title="Se déconnecter">↪</a>}
-            </div>
-          </div>
-        </aside>
+        <orbit-sidebar active-page="dashboard" app-count={applications.length} authenticated={authenticated ? "true" : "false"} profile-name={profile.name} profile-email={profile.email} />
 
         <main className="main-content" id="overview">
-          <header className="topbar">
+          <header className="orbit-page-header topbar">
             <div className="breadcrumbs"><span>Espace de travail</span><span className="crumb-separator">/</span><strong>Vue d'ensemble</strong></div>
             <div className="topbar-actions">
               <div className="live-indicator"><span className="live-dot" />Surveillance active</div>
@@ -505,6 +633,54 @@ function Dashboard() {
               {applications.length > 0 && filteredApps.length === 0 && <div className="no-results">Aucune application ne correspond à ta recherche.</div>}
             </section>
 
+            <section className="plants-section" id="plants" aria-labelledby="plants-title">
+              <div className="section-heading plants-heading">
+                <div><h2 id="plants-title">Mon jardin <span className="section-count">{plants.length}</span></h2><p>Un rappel doux pour garder tes plantes en forme.</p></div>
+                <button className="primary-button" type="button" onClick={() => { setPlantError(""); setPlantDialogOpen(true); }}><span className="plus-icon" aria-hidden="true">+</span> Ajouter une plante</button>
+              </div>
+              {plants.length ? (
+                <div className="plant-grid">
+                  {plants.map((plant) => {
+                    const daysLeft = Math.ceil((new Date(plant.nextWateringAt).getTime() - Date.now()) / 86_400_000);
+                    const isDue = daysLeft <= 0;
+                    const elapsedDays = Math.max(0, plant.frequencyDays - daysLeft);
+                    const progress = elapsedDays / plant.frequencyDays;
+                    const level = progress >= 1 ? "late" : progress >= 0.8 ? "soon" : progress >= 0.5 ? "mid" : "fresh";
+                    const lateDays = Math.max(0, -daysLeft);
+                    const photoVisible = Boolean(visiblePlantPhotos[plant.id]);
+                    return (
+                      <article className={`plant-card level-${level}${isDue ? " is-due" : ""}`} key={plant.id}>
+                        <div className="plant-card-top">
+                          <span className="plant-icon"><PlantIcon name={plant.icon} size={24} /></span>
+                          <button className="plant-delete" type="button" aria-label={`Supprimer ${plant.name}`} title="Supprimer" onClick={() => void deletePlant(plant)}>×</button>
+                        </div>
+                        <h3>{plant.name}</h3>
+                        <div className="plant-countdown" aria-label={isDue ? (lateDays ? `À arroser, ${lateDays} jour${lateDays > 1 ? "s" : ""} de retard` : "À arroser aujourd’hui") : `Prochain arrosage dans ${daysLeft} jour${daysLeft > 1 ? "s" : ""}`}>
+                          <span className="plant-countdown-number" aria-hidden="true">{isDue ? (lateDays ? `+${lateDays}` : "0") : daysLeft}</span>
+                          <span className="plant-countdown-label" aria-hidden="true">{isDue ? (lateDays ? `jour${lateDays > 1 ? "s" : ""} de retard` : "à arroser aujourd’hui") : `jour${daysLeft > 1 ? "s" : ""} avant arrosage`}</span>
+                        </div>
+                        <div className="plant-progress" role="progressbar" aria-label="Temps écoulé depuis le dernier arrosage" aria-valuemin={0} aria-valuemax={plant.frequencyDays} aria-valuenow={Math.min(elapsedDays, plant.frequencyDays)} aria-valuetext={`${elapsedDays} jour${elapsedDays > 1 ? "s" : ""} sur ${plant.frequencyDays}`}>
+                          <span style={{ width: `${Math.min(100, Math.round(progress * 100))}%` }} />
+                        </div>
+                        <p className="plant-progress-text">{elapsedDays} / {plant.frequencyDays} j depuis l’arrosage</p>
+                        <div className="plant-meta">
+                          <span>Tous les {plant.frequencyDays} jour{plant.frequencyDays > 1 ? "s" : ""}</span>
+                          <span>{plant.lastWateredAt ? `Arrosée le ${formatPlantDate(plant.lastWateredAt)}` : `Ajoutée le ${formatPlantDate(plant.createdAt)}`}</span>
+                        </div>
+                        <div className="plant-actions">
+                          <button className="water-button" type="button" onClick={() => void waterPlant(plant)}>✓ Arrosée</button>
+                          {plant.photoDataUrl && <button className="photo-toggle" type="button" aria-expanded={photoVisible} onClick={() => setVisiblePlantPhotos((current) => ({ ...current, [plant.id]: !current[plant.id] }))}>{photoVisible ? "Masquer la photo" : "Voir la photo"}</button>}
+                        </div>
+                        {plant.photoDataUrl && photoVisible && <img className="plant-photo" src={plant.photoDataUrl} alt={`Photo de ${plant.name}`} />}
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="plants-empty"><span className="plant-icon"><PlantIcon name={PLANT_ICONS[0].id} size={24} /></span><p>Ton jardin est encore vide. Ajoute une plante pour programmer ses arrosages.</p></div>
+              )}
+            </section>
+
             <footer className="page-footer">
               <span><span className="footer-dot" /> Les statuts sont vérifiés depuis ce tableau de bord.</span>
               <span>Données enregistrées sur cet appareil <span className="footer-divider">·</span> v1.0</span>
@@ -538,6 +714,39 @@ function Dashboard() {
           <div className="dialog-actions">
             <button className="secondary-button" type="button" onClick={() => setDialogOpen(false)}>Annuler</button>
             <button className="primary-button" type="submit" disabled={saving}>{saving ? "Enregistrement…" : editingApp ? "Enregistrer le projet" : "Ajouter l'application"} <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+      </dialog>
+      <dialog className="app-dialog plant-dialog" ref={plantDialogRef} aria-labelledby="plant-dialog-title" onClose={() => setPlantDialogOpen(false)} onCancel={() => setPlantDialogOpen(false)}>
+        <form onSubmit={(event) => void addPlant(event)}>
+          <div className="dialog-heading">
+          <div className="dialog-icon plant-dialog-icon"><PlantIcon name={plantIcon} size={22} /></div>
+            <button className="dialog-close" type="button" aria-label="Fermer" onClick={() => setPlantDialogOpen(false)}>×</button>
+            <div className="eyebrow"><span className="eyebrow-line" />NOUVELLE PLANTE</div>
+            <h2 id="plant-dialog-title">Une nouvelle pousse</h2>
+            <p>Choisis son petit signe distinctif et le rythme d’arrosage.</p>
+          </div>
+          <label className="form-label" htmlFor="plant-name">Nom de la plante</label>
+          <input className="form-input" id="plant-name" type="text" maxLength={60} placeholder="Ex. Mon philodendron" required value={plantName} onChange={(event) => setPlantName(event.currentTarget.value)} />
+          <label className="form-label" htmlFor="plant-icon">Son icône</label>
+          <div className="plant-icon-picker" role="group" aria-label="Icône de la plante">
+            {PLANT_ICONS.map(({ id, label }) => <button key={id} className={`plant-icon-option${plantIcon === id ? " selected" : ""}`} type="button" aria-label={label} aria-pressed={plantIcon === id} title={label} onClick={() => setPlantIcon(id)}><PlantIcon name={id} size={76} /><span>{label}</span></button>)}
+          </div>
+          <p className="icon-attribution">Ic�nes par Freepik via <a href="https://www.flaticon.com/" target="_blank" rel="noreferrer">Flaticon</a>.</p>
+          <label className="form-label" htmlFor="watering-frequency">Récurrence d’arrosage</label>
+          <div className="frequency-input"><span>Tous les</span><input className="form-input" id="watering-frequency" type="number" min="1" max="365" required value={wateringFrequency} onChange={(event) => setWateringFrequency(event.currentTarget.value)} /><span>jours</span></div>
+          <label className="form-label" htmlFor="plant-photo">Photo <span className="optional-label">facultative, masquée par défaut</span></label>
+          <input className="form-input plant-file-input" id="plant-photo" type="file" accept="image/*" onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (!file) return;
+            event.currentTarget.value = "";
+            void preparePlantPhoto(file).then((photo) => { setPlantPhoto(photo); setPlantPhotoName(file.name); setPlantError(""); }).catch((error: unknown) => setPlantError(error instanceof Error ? error.message : "Impossible de lire cette photo."));
+          }} />
+          {plantPhotoName && <p className="field-hint">Photo ajoutée : {plantPhotoName}. Elle ne sera visible qu’en appuyant sur « Voir la photo ».</p>}
+          {plantError && <div className="form-error" role="alert">{plantError}</div>}
+          <div className="dialog-actions">
+            <button className="secondary-button" type="button" onClick={() => setPlantDialogOpen(false)}>Annuler</button>
+            <button className="primary-button" type="submit" disabled={plantSaving}>{plantSaving ? "Enregistrement…" : "Ajouter au jardin"} <span aria-hidden="true">→</span></button>
           </div>
         </form>
       </dialog>

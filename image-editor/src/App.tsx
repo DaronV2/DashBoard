@@ -2,15 +2,11 @@ import {
   ArrowDownToLine,
   FlipHorizontal2,
   FlipVertical2,
-  FileImage,
-  Grid2X2,
   ImagePlus,
   RotateCcw,
   RotateCw,
-  FileText,
   Undo2,
   Redo2,
-  WandSparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import {
@@ -230,40 +226,10 @@ function App() {
 
   return (
     <div className="editor-shell">
-      <aside className="orbit-sidebar">
-        <a className="orbit-brand" href="/" aria-label="Orbit, accueil">
-          <span className="orbit-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <span>orbit<span className="orbit-brand-period">.</span></span>
-        </a>
-        <p className="orbit-workspace-label">ESPACE DE TRAVAIL</p>
-        <a className="orbit-workspace-switch" href="/" aria-label="Retour à l’espace Orbit">
-          <span className="orbit-workspace-avatar">{profile.name.slice(0, 1).toLocaleUpperCase("fr")}</span>
-          <span className="orbit-workspace-copy"><strong>Mon espace</strong><small>Plan personnel</small></span>
-          <span className="orbit-chevron" aria-hidden="true">⌄</span>
-        </a>
-        <nav className="orbit-navigation" aria-label="Navigation principale">
-          <a className="orbit-nav-link" href="/#overview"><Grid2X2 size={16} aria-hidden="true" />Vue d’ensemble</a>
-          <a className="orbit-nav-link" href="/#applications"><FileImage size={16} aria-hidden="true" />Applications</a>
-          <a className="orbit-nav-link" href="/pdf" title="Ouvrir PDF Studio"><FileText size={16} aria-hidden="true" />PDF Studio<span className="orbit-nav-tag">LOCAL</span></a>
-          <a className="orbit-nav-link active" href="/image-editor/" aria-current="page"><WandSparkles size={16} aria-hidden="true" />Éditeur image</a>
-        </nav>
-        <div className="orbit-sidebar-bottom">
-          <div className="orbit-help-card">
-            <span className="orbit-help-star" aria-hidden="true">✦</span>
-            <strong>Atelier privé</strong>
-            <p>Tes images sont traitées localement dans ce navigateur.</p>
-            <span className="orbit-help-label">AUCUN ENVOI DE FICHIER</span>
-          </div>
-          <div className="orbit-user-profile">
-            <span className="orbit-profile-avatar">{profile.name.slice(0, 1).toLocaleUpperCase("fr")}</span>
-            <span className="orbit-profile-copy"><strong>{profile.name}</strong><small>{profile.email}</small></span>
-            <a className="orbit-logout-link" href="/auth/logout" aria-label="Se déconnecter" title="Se déconnecter">↪</a>
-          </div>
-        </div>
-      </aside>
+      <orbit-sidebar active-page="image-editor" profile-name={profile.name} profile-email={profile.email} />
 
       <main className="editor-main">
-        <header className="orbit-topbar">
+        <header className="orbit-page-header">
           <div className="orbit-breadcrumbs"><a href="/">Espace de travail</a><span>/</span><strong>Éditeur image</strong></div>
           <div className="orbit-topbar-actions">
             <span className="orbit-live"><i />Traitement local</span>

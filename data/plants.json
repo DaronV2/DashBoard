@@ -1,0 +1,12 @@
+[
+  {
+    "id": "8ae26c13-3a68-4f5d-ab66-f2f461ef42e3",
+    "name": "Test",
+    "icon": "philodendron",
+    "frequencyDays": 7,
+    "createdAt": "2026-12-20T23:14:41.558Z",
+    "lastWateredAt": "2026-12-20T23:14:46.770Z",
+    "nextWateringAt": "2026-12-27T23:14:46.770Z",
+    "photoDataUrl": null
+  }
+]

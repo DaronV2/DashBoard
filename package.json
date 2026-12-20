@@ -4,6 +4,7 @@
   "private": true,
   "description": "Dashboard personnel de disponibilité pour applications web",
   "scripts": {
+    "prestart": "npm run build",
     "start": "node start.js",
     "pdf": "node pdf-studio/start.js",
     "pretest": "npm run build",
@@ -12,10 +13,10 @@
     "build": "tsc -b && vite build"
   },
   "dependencies": {
-    "@vitejs/plugin-react": "^5.0.4",
+    "@vitejs/plugin-react": "4.3.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "vite": "^7.1.7"
+    "vite": "6.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.1.16",
